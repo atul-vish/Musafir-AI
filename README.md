@@ -12,9 +12,9 @@ Type one sentence and get flights, hotels, weather and a priced day-by-day plan.
 <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/License-MIT-green"></a>
 </p>
 
-[![Watch the demo video](docs/demo.jpg)](docs/demo.mp4)
+[![Watch the demo video](docs/demo.jpg)](https://cdn.jsdelivr.net/gh/atul-vish/Musafir-AI---A-Multi-Agent-Travel-Planner-with-LangGraph@main/docs/demo.mp4)
 
-<p align="center"><a href="docs/demo.mp4">▶️ Watch the 48-second demo</a> (with voice-over)</p>
+<p align="center"><a href="https://cdn.jsdelivr.net/gh/atul-vish/Musafir-AI---A-Multi-Agent-Travel-Planner-with-LangGraph@main/docs/demo.mp4">▶️ Watch the 48-second demo</a> (with voice-over)</p>
 
 The demo replays a real run in which the full plan took 6.76 seconds. Other
 trips take longer, especially when Groq's rate limits apply.
