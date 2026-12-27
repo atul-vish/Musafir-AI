@@ -120,7 +120,7 @@ docker run --env-file .env -p 8002:8002 musafir-ai
 The page and the FastAPI server run together as one Vercel project.
 
 1. [Import the repository](https://vercel.com/new) in Vercel. Set the project
-   name to `musafir-ai`, because the repository name is not a valid one there.
+   name to `musafir-ai`, because Vercel only accepts lowercase names.
 2. Under **Environment Variables**, add the four required variables from the
    table above. They stay on the server and never reach the browser.
 3. Press **Deploy**.
