@@ -18,6 +18,8 @@ from google.adk.runners import InMemoryRunner
 from google.adk.sessions import InMemorySessionService
 from google.genai import types
 from litellm import ModelResponse
+from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.pool import StaticPool
 
 import app
 from app import run_travel_agent, saving, warm_up
@@ -851,3 +853,31 @@ def test_page_gets_one_line_per_section(replies, monkeypatch):
     lines = [json.loads(line) for line in response.text.splitlines()]
     assert [line["section"] for line in lines[:-1]][-1] == "itinerary"
     assert lines[-1]["success"] and "HOTELS" in lines[-1]["answer"]
+
+
+def test_public_site_limits_each_visitor(replies, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@127.0.0.1:1/x")
+    monkeypatch.setattr(app, "warm_up", lambda sessions: asyncio.sleep(0))
+    monkeypatch.setattr(app, "ON_VERCEL", True)
+    sessions = InMemorySessionService()
+    sessions.db_engine = create_async_engine("sqlite+aiosqlite://", poolclass=StaticPool)
+
+    with TestClient(app.app) as client:
+
+        def send(address, message="3 days in Dubai"):
+            return client.post(
+                "/api/travel",
+                json={"message": message},
+                headers={"x-forwarded-for": address},
+            )
+
+        real, app.app.state.sessions = app.app.state.sessions, sessions
+        codes = [send("1.1.1.1").status_code for _ in range(app.DAILY_PLANS + 1)]
+        other = send("2.2.2.2").status_code
+        too_long = send("3.3.3.3", "x" * (app.MAX_MESSAGE + 1)).status_code
+        client.portal.call(sessions.db_engine.dispose)
+        sessions.db_engine = None  # the count fails, the trip is still planned
+        uncounted = send("1.1.1.1").status_code
+        app.app.state.sessions = real
+    assert codes == [200] * app.DAILY_PLANS + [429]
+    assert (other, too_long, uncounted) == (200, 400, 200)

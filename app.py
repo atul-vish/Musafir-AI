@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -21,6 +22,7 @@ from google.adk.sessions import DatabaseSessionService
 from google.adk.sessions.base_session_service import GetSessionConfig
 from google.genai import types
 from pydantic import BaseModel
+from sqlalchemy import text as sql
 from sqlalchemy.engine import make_url
 
 from musafir.agent import root_agent
@@ -38,9 +40,12 @@ conversation_locks = WeakValueDictionary()
 saving = set()  # plans already shown that are still being saved
 planning = set()  # keeps a plan running if the browser goes away
 # Conversations saved by this process, so a follow-up need not read them again.
-# shortcut: assumes one server process, drop this if there are ever several.
+# Vercel can run several processes, so there each follow-up reads the database.
+ON_VERCEL = bool(os.getenv("VERCEL"))
 recent = {}
-RECENT = 100
+RECENT = 0 if ON_VERCEL else 100
+DAILY_PLANS = 5  # per visitor on the public site, to protect the free API quotas
+MAX_MESSAGE = 2000  # characters
 SECTIONS = ("flight_results", "hotel_results", "weather_results")
 
 
@@ -92,6 +97,31 @@ templates = Jinja2Templates(directory=BASE_DIR / "templates")
 class TravelRequest(BaseModel):
     message: str
     thread_id: str | None = None
+
+
+async def over_daily_limit(engine, address: str) -> bool:
+    """Count one more plan for this visitor today. Kept in the database, because
+    each server process on Vercel has its own memory."""
+    # Salted, so that the table does not hold readable IP addresses.
+    salted = f"{os.getenv('DATABASE_URL')} {address}"
+    visitor = hashlib.sha256(salted.encode()).hexdigest()
+    async with engine.begin() as db:
+        await db.execute(
+            sql(
+                "CREATE TABLE IF NOT EXISTS daily_plans (visitor TEXT, day DATE, "
+                "plans INTEGER, PRIMARY KEY (visitor, day))"
+            )
+        )
+        await db.execute(sql("DELETE FROM daily_plans WHERE day < CURRENT_DATE"))
+        plans = await db.scalar(
+            sql(
+                "INSERT INTO daily_plans VALUES (:visitor, CURRENT_DATE, 1) "
+                "ON CONFLICT (visitor, day) DO UPDATE "
+                "SET plans = daily_plans.plans + 1 RETURNING plans"
+            ),
+            {"visitor": visitor},
+        )
+    return plans > DAILY_PLANS
 
 
 async def run_travel_agent(
@@ -194,6 +224,31 @@ async def travel_planner(request: Request, body: TravelRequest):
             status_code=400,
             content={"success": False, "error": "Message cannot be empty."},
         )
+    if len(message) > MAX_MESSAGE:
+        return JSONResponse(
+            status_code=400,
+            content={"success": False, "error": "Please write a shorter request."},
+        )
+
+    if ON_VERCEL:
+        try:
+            # Vercel overwrites this header, so a visitor cannot fake it.
+            address = request.headers.get("x-forwarded-for", "")
+            limited = await over_daily_limit(
+                request.app.state.sessions.db_engine, address
+            )
+        except Exception:
+            logger.exception("Could not count the plan")  # still plan the trip
+            limited = False
+        if limited:
+            return JSONResponse(
+                status_code=429,
+                content={
+                    "success": False,
+                    "error": f"You have used today's {DAILY_PLANS} free plans. "
+                    "Please come back tomorrow.",
+                },
+            )
 
     lines = asyncio.Queue()  # one JSON object per line, the plan itself last
 
@@ -225,6 +280,9 @@ async def travel_planner(request: Request, body: TravelRequest):
         while "success" not in line:
             line = await lines.get()
             yield json.dumps(line) + "\n"
+        # The page already has the plan. Vercel may pause the server once the
+        # response ends, so end it after the plan is saved.
+        await asyncio.gather(*saving)
 
     return StreamingResponse(stream(), media_type="application/x-ndjson")
 

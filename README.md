@@ -115,6 +115,21 @@ docker run --env-file .env -p 8002:8002 musafir-ai
 
 `--env-file` needs plain `KEY=value` lines, without spaces around `=` or quotes.
 
+### Deploy to Vercel
+
+The page and the FastAPI server run together as one Vercel project.
+
+1. [Import the repository](https://vercel.com/new) in Vercel. Set the project
+   name to `musafir-ai`, because the repository name is not a valid one there.
+2. Under **Environment Variables**, add the four required variables from the
+   table above. They stay on the server and never reach the browser.
+3. Press **Deploy**.
+
+`vercel.json` runs the server in Singapore. Change `regions` to the
+[Vercel region](https://vercel.com/docs/regions) closest to your database.
+On Vercel, each visitor gets 5 plans a day (`DAILY_PLANS` in `app.py`),
+counted in the database by a hash of their IP address.
+
 ### Tests
 
 ```
@@ -139,9 +154,9 @@ then the complete plan.
   estimates too.
 - **The models run on Groq, not Gemini.** The agents use Google ADK, with
   `gpt-oss-120b` and `gpt-oss-20b` reached through LiteLLM.
-- **It has not been load tested.** It is built to run as a single server
-  process, and Groq's rate limits can slow a plan down.
-- **There are no user accounts.** Add a login before opening it to the public.
+- **It has not been load tested.** Groq's rate limits can slow a plan down.
+- **There are no user accounts.** The daily limit on Vercel is per IP address,
+  so it slows down heavy use but does not stop someone determined.
 - The forecast covers the next few days, not future travel dates.
 - On trips to several countries, the app flies into the first city of each
   country. Flights within one country get no landing time.
@@ -158,6 +173,7 @@ then the complete plan.
 | `musafir/costs.py`, `musafir/budget.py` | Trip totals and the budget check |
 | `musafir/checks.py` | Missing days, train fares, repeated hotels, defunct airlines |
 | `musafir/llm.py` | Model settings, rate-limit waits, cut-off answers |
+| `vercel.json` | Vercel settings |
 | `templates/`, `static/` | The web page |
 | `tests/` | Tests |
 
