@@ -5,12 +5,26 @@ function setPrompt(text) {
     document.getElementById("userInput").value = text;
 }
 
+function newTrip() {
+    currentThreadId = null;
+    latestAnswerMarkdown = "";
+    localStorage.removeItem("travel_thread_id");
+    document.getElementById("userInput").value = "";
+    document.getElementById("resultSection").classList.add("hidden");
+    hideError();
+    document.getElementById("userInput").focus();
+}
+
 function setLoading(isLoading) {
     const sendBtn = document.getElementById("sendBtn");
     const btnText = document.getElementById("btnText");
     const btnLoader = document.getElementById("btnLoader");
 
     sendBtn.disabled = isLoading;
+    document.querySelector(".copy-btn").disabled = isLoading;
+    document.querySelector(".download-btn").disabled = isLoading;
+    // A reply still on its way would bring the old conversation back.
+    document.getElementById("newTripBtn").disabled = isLoading;
 
     if (isLoading) {
         btnText.classList.add("hidden");
@@ -35,27 +49,73 @@ function hideError() {
     errorBox.textContent = "";
 }
 
-function showResult(answer, threadId) {
-    latestAnswerMarkdown = answer;
-
+function renderPlan(markdown, info) {
     const resultSection = document.getElementById("resultSection");
     const resultBox = document.getElementById("resultBox");
-    const threadInfo = document.getElementById("threadInfo");
+    const firstLook = resultSection.classList.contains("hidden");
 
-    if (typeof marked !== "undefined") {
-        resultBox.innerHTML = marked.parse(answer);
+    // The answer includes text from web searches, so clean it before showing it.
+    if (typeof marked !== "undefined" && typeof DOMPurify !== "undefined") {
+        resultBox.innerHTML = DOMPurify.sanitize(marked.parse(markdown));
     } else {
-        resultBox.innerText = answer;
+        resultBox.innerText = markdown;
     }
 
-    threadInfo.textContent = `Thread ID: ${threadId}`;
-
+    document.getElementById("threadInfo").textContent = info;
     resultSection.classList.remove("hidden");
 
-    resultSection.scrollIntoView({
-        behavior: "smooth",
-        block: "start"
-    });
+    // Scroll only when the plan appears, not under someone already reading it.
+    if (firstLook) {
+        resultSection.scrollIntoView({
+            behavior: "smooth",
+            block: "start"
+        });
+    }
+}
+
+const SECTIONS = [
+    ["flight_results", "Flight Information"],
+    ["hotel_results", "Hotel Suggestions"],
+    ["weather_results", "Weather Information"],
+    ["itinerary", "Day-by-Day Itinerary"]
+];
+
+// The plan so far, shown while the rest is still being written.
+function draftPlan(parts) {
+    return SECTIONS
+        .map(([key, title]) => `## ${title}\n\n${parts[key] || "*Working on it...*"}`)
+        .join("\n\n");
+}
+
+// The server sends one JSON object per line: each section, then the whole plan.
+async function readPlan(response, onSection) {
+    if (!response.ok) {
+        return response.json();
+    }
+
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = "";
+
+    while (true) {
+        const { value, done } = await reader.read();
+
+        if (done) {
+            throw new Error("The connection was lost before the plan was finished.");
+        }
+
+        const lines = (buffer + value).split("\n");
+        buffer = lines.pop();
+
+        for (const line of lines) {
+            const data = JSON.parse(line);
+
+            if ("success" in data) {
+                return data;
+            }
+
+            onSection(data.section, data.text);
+        }
+    }
 }
 
 async function sendMessage() {
@@ -70,6 +130,8 @@ async function sendMessage() {
     }
 
     setLoading(true);
+    document.getElementById("resultSection").classList.add("hidden");
+    const parts = {};
 
     try {
         const response = await fetch("/api/travel", {
@@ -83,19 +145,29 @@ async function sendMessage() {
             })
         });
 
-        const data = await response.json();
+        const data = await readPlan(response, (section, text) => {
+            parts[section] = text;
+            renderPlan(draftPlan(parts), "Writing your plan...");
+        });
 
-        if (!response.ok || !data.success) {
+        if (!data.success) {
             throw new Error(data.error || "Something went wrong.");
         }
 
         currentThreadId = data.thread_id;
         localStorage.setItem("travel_thread_id", currentThreadId);
 
-        showResult(data.answer, data.thread_id);
+        latestAnswerMarkdown = data.answer;
+        renderPlan(data.answer, `Thread ID: ${data.thread_id}`);
 
     } catch (error) {
         showError(error.message);
+        // Put the previous plan back in place of a half-written one.
+        if (latestAnswerMarkdown) {
+            renderPlan(latestAnswerMarkdown, `Thread ID: ${currentThreadId}`);
+        } else {
+            document.getElementById("resultSection").classList.add("hidden");
+        }
     } finally {
         setLoading(false);
     }

@@ -180,6 +180,10 @@ body {
 
 .search-card-head {
     margin-bottom: 20px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
 }
 
 .search-card-head h2 {
@@ -251,6 +255,15 @@ textarea::placeholder {
     opacity: 0.6;
     cursor: not-allowed;
     transform: none;
+}
+
+#newTripBtn {
+    white-space: nowrap;
+}
+
+#newTripBtn:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
 }
 
 .loader {
@@ -369,6 +382,7 @@ textarea::placeholder {
     flex-shrink: 0;
 }
 
+#newTripBtn,
 .copy-btn,
 .download-btn {
     border: none;
@@ -380,12 +394,14 @@ textarea::placeholder {
     transition: 0.2s ease;
 }
 
+#newTripBtn,
 .copy-btn {
     border: 1.5px solid var(--line);
     background: var(--white);
     color: var(--navy);
 }
 
+#newTripBtn:hover,
 .copy-btn:hover {
     background: var(--paper);
     border-color: var(--sky-mid);
@@ -592,4 +608,9 @@ footer {
     .suggestions {
         grid-template-columns: 1fr;
     }
+}
+
+.result-actions button:disabled {
+    opacity: 0.5;
+    cursor: default;
 }

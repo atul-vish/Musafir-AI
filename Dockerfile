@@ -1,8 +1,5 @@
 FROM python:3.12-slim-bookworm
 
-# Install uv + uvx
-COPY --from=ghcr.io/astral-sh/uv:0.12.17 /uv /uvx /bin/
-
 WORKDIR /app
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -28,6 +25,6 @@ RUN groupadd --system app \
 
 USER app
 
-EXPOSE 8001
+EXPOSE 8002
 
-CMD ["sh", "-c", "uvicorn app:app --host 0.0.0.0 --port ${PORT:-8001}"]
+CMD ["sh", "-c", "uvicorn app:app --host 0.0.0.0 --port ${PORT:-8002}"]
