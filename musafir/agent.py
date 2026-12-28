@@ -30,16 +30,19 @@ from google.adk import Agent, Context, Workflow
 from google.adk.workflow import JoinNode, RetryConfig, node
 from google.genai import types
 
-from . import tools
+from . import live, tools
 from .budget import check_budget, read_budget, remove_claims
 from .checks import (
     add_fares,
     drop_defunct_airlines,
     drop_repeated_hotels,
+    fare_rides,
+    fix_places,
     insert_days,
-    pass_rides,
+    label_free,
     split_days,
     unpaid_pass,
+    unpriced,
 )
 from .costs import with_totals
 from .flights import (
@@ -53,8 +56,11 @@ from .flights import (
     landing,
     leg_minutes,
     outbound_rule,
+    read_time,
 )
 from .llm import FAST_MODEL, MAIN_MODEL, ContinuingLlm
+from .review import apply_corrections, review_prompt
+from .rides import airport_rides, price_rides
 from .weather import format_weather
 
 logger = logging.getLogger(__name__)
@@ -81,11 +87,12 @@ def llm_agent(
     output_key=None,
     model=MAIN_MODEL,
     max_continuations=1,
+    patient=True,
 ):
     return node(
         Agent(
             name=name,
-            model=ContinuingLlm(model, max_continuations),
+            model=ContinuingLlm(model, max_continuations, patient),
             instruction=instruction,
             include_contents="none",
             output_key=output_key,
@@ -93,7 +100,7 @@ def llm_agent(
                 max_output_tokens=max_tokens
             ),
         ),
-        retry_config=RETRY,
+        retry_config=RETRY if patient else None,
     )
 
 
@@ -107,6 +114,9 @@ async def search_hotels(ctx: Context, names: str, trip_request: str) -> str:
 
 async def early_hotel_search(ctx: Context, node_input: str) -> None:
     """Search for hotels while trip_agent is still reading the request."""
+    if live.enabled():  # Google Hotels is asked instead, once the cities are known
+        ctx.state["early_hotels"] = ""
+        return
     names = ", ".join(map(name_of, ctx.state.get("cities") or []))  # previous trip
     ctx.state["early_hotels"] = await search_hotels(ctx, names, node_input)
 
@@ -141,7 +151,13 @@ Today is {date.today()}. Reply with ONLY this JSON object:
   "from_zone": "<IANA time zone of from_city, e.g. America/New_York>",
   "to_zone": "<IANA time zone of city, e.g. Asia/Tokyo>",
   "start_date": "<first day as YYYY-MM-DD, estimated if only a month or season
-                 is given, or an empty string if nothing is given>"}}
+                 is given, or an empty string if nothing is given>",
+  "airports": {{"<from_city and each city that has an international airport,
+                  without the country code>": "<its main IATA airport codes,
+                  comma separated, e.g. HND,NRT>"}},
+  "currency": "<ISO code of the currency the user mentions, otherwise of the
+               departure country>",
+  "adults": <number of travellers, 1 if not said>}}
 """
 
 
@@ -153,6 +169,20 @@ trip_agent = llm_agent(
 )
 
 
+# The fast model sometimes makes up a date or a second traveller.
+SAYS_WHEN = re.compile(
+    r"\d(?:st|nd|rd|th)\b|\d[/.-]\d|\b20\d\d\b|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)"
+    r"|\b(?:today|tomorrow|next|this|weekend|week|month|spring|summer|autumn|fall|winter|monsoon"
+    r"|christmas|new year|diwali|holi|eid|easter|season|blossom|holidays?)\b", re.I
+)
+SAYS_WHO = re.compile(
+    r"\b(?:we|us|our|couple|honeymoon|famil(?:y|ies)|wife|husband|partner|friends?|adults?|people"
+    r"|persons?|pax|travell?ers?|group|parents?|mother|father|mom|dad|brother|sister|kids?|children"
+    r"|son|daughter|girlfriend|boyfriend|colleagues?|(?:for|of) (?:two|three|four|five|six|[2-9])"
+    r"|hum|log|parivar|dost)\b(?! ?-?days?)", re.I
+)
+
+
 def read_trip(ctx: Context, node_input: str, user_message: str) -> str:
     """Save the trip. If the JSON is unusable, plan from the raw message."""
     try:
@@ -160,6 +190,12 @@ def read_trip(ctx: Context, node_input: str, user_message: str) -> str:
         request, city = trip["request"].strip(), (trip["city"] or "").strip()
     except (AttributeError, ValueError, KeyError, TypeError):
         trip, request, city = {}, "", ""
+    said = f"{ctx.state.get('trip_request') or ''} {user_message}"
+    if said.isascii():  # the words below are English
+        if not SAYS_WHEN.search(said):
+            trip["start_date"] = ""
+        if not SAYS_WHO.search(said):
+            trip["adults"] = 1
     ctx.state["trip_request"] = request or user_message
     cities = trip.get("cities")
     cities = [c.strip() for c in cities if isinstance(c, str) and c.strip()][:6] if isinstance(cities, list) else []
@@ -169,6 +205,7 @@ def read_trip(ctx: Context, node_input: str, user_message: str) -> str:
     cities = [c for c in cities if name_of(c).lower() != home.lower()]
     city = cities[0] if cities else ""
     ctx.state["city"] = city
+    ctx.state["domestic"] = bool(city) and country(cities[-1]) == country(trip.get("from_city") or "")
     ctx.state["cities"] = cities
     ctx.state["home"] = home
     stated = re.findall(r"(\d+)\s*-?\s*day", ctx.state["trip_request"].lower())
@@ -176,6 +213,20 @@ def read_trip(ctx: Context, node_input: str, user_message: str) -> str:
     if not (isinstance(days, int) and 0 < days <= 30):
         days = int(stated[0]) if len(stated) == 1 else 0
     ctx.state["days"] = days
+    ctx.state["start_date"] = str(trip.get("start_date") or "")
+    codes = trip.get("airports")
+    ctx.state["airports"] = {
+        name_of(name).lower(): code.replace(" ", "")
+        for name, code in (codes.items() if isinstance(codes, dict) else [])
+        if re.fullmatch(r"[A-Z]{3}(, ?[A-Z]{3})*", str(code))
+    }
+    currency = str(trip.get("currency") or "")
+    ctx.state["currency"] = currency if re.fullmatch(r"[A-Z]{3}", currency) else ""
+    adults = trip.get("adults")
+    ctx.state["adults"] = adults if isinstance(adults, int) and 0 < adults <= 9 else 1
+    # Set again by the flight and hotel steps, so nothing old is left over.
+    ctx.state["live_flight"] = None
+    ctx.state["live_hotels"] = []
 
     # The first city in each country is the one flown to.
     arrivals = [
@@ -258,6 +309,39 @@ flight_agent = llm_agent(
 )
 
 
+async def flights(
+    ctx: Context,
+    trip_request: str,
+    home: str,
+    cities: list,
+    arrivals: list,
+    airports: dict,
+    currency: str,
+    adults: int,
+    start_date: str,
+    days: int,
+) -> None:
+    """Real flights from Google Flights, or the model's estimate without them."""
+    if live.enabled() and home and arrivals and currency:
+        first, last = name_of(arrivals[0]), name_of(cities[-1])
+        if last.lower() not in airports:  # fly home from where the trip landed
+            last = name_of(arrivals[-1])
+        codes = [airports.get(name.lower()) for name in (home, first, last)]
+        if all(codes):
+            start, end, assumed = live.trip_dates(start_date, days)
+            found = await live.flights(*codes, start, end, currency, adults)
+            if found:
+                ctx.state["live_flight"] = found | {"return_from": last}
+                ctx.state["flight_results"] = live.flight_section(
+                    found, home, first, last, assumed
+                )
+                return
+    ctx.state["flight_results"] = await ctx.run_node(
+        flight_agent,
+        node_input=flight_prompt(trip_request, home, cities, arrivals),
+    )
+
+
 def time_difference(city: str, change: int) -> str:
     direction = "ahead of" if change > 0 else "behind"
     difference = f"{as_hours(abs(change))} {direction}" if change else "the same as"
@@ -273,6 +357,7 @@ def flight_times(
     changes: list,
     clock_change: int | None,
     last_change: int | None,
+    live_flight: dict | None,
 ) -> None:
     """Work out how much later each flight lands, by the local clocks."""
     several = len(arrivals) > 1
@@ -289,6 +374,12 @@ def flight_times(
         ]
     elif clock_change is not None:
         logger.warning("No landing times, because the flight section has no duration")
+
+    if live_flight:  # the real departure and arrival times
+        ctx.state["landing_shifts"] = [
+            live_flight["out"]["shift"],
+            live_flight["back"]["shift"],
+        ]
 
     connecting = {}
     for i in range(1, len(arrivals)):
@@ -357,6 +448,30 @@ hotel_agent = llm_agent(
 )
 
 
+async def hotels(
+    ctx: Context,
+    trip_request: str,
+    cities: list,
+    early_hotels: str,
+    currency: str,
+    adults: int,
+    start_date: str,
+    days: int,
+) -> None:
+    """Real rates from Google Hotels, or the model's list from a web search."""
+    if live.enabled() and cities and currency:
+        start, end, _ = live.trip_dates(start_date, days)
+        luxury = bool(re.search(r"(?i)luxur|5.star|five.star", trip_request))
+        names = [name_of(city) for city in cities]
+        found = await live.hotels(names, start, end, currency, adults, luxury)
+        if found:
+            ctx.state["live_hotels"] = found
+            ctx.state["hotel_results"] = live.hotel_section(found, currency, start, end)
+            return
+    prompt = await hotel_search(ctx, trip_request, cities, early_hotels)
+    ctx.state["hotel_results"] = await ctx.run_node(hotel_agent, node_input=prompt)
+
+
 def tidy_hotels(ctx: Context, hotel_results: str) -> None:
     ctx.state["hotel_results"] = drop_repeated_hotels(hotel_results)
 
@@ -406,6 +521,8 @@ def itinerary_prompt(
     cities: list,
     arrivals: list,
     connecting: dict,
+    live_flight: dict | None,
+    currency: str,
 ) -> str:
     length = (
         f"\nThe trip is exactly {days} days: write Day 1 to Day {days}, "
@@ -414,7 +531,15 @@ def itinerary_prompt(
         else ""
     )
     landings = ""
-    if landing_shifts:
+    if live_flight:
+        landings = f"""
+- These are real flights, so use exactly these times. {outbound_rule(
+            live_flight["out"]["shift"], read_time(live_flight["out"]["time"])
+        )}
+- The flight home leaves at {live_flight["back"]["time"]} on the last day.
+- Use {live_flight["price"]} {live_flight["currency"]} as the outbound fare.
+- The app deletes activities planned before a landing."""
+    elif landing_shifts:
         out, back = landing_shifts
         landings = f"""
 - {outbound_rule(out)}"""
@@ -460,15 +585,18 @@ For each day, output:
   otherwise the one of the departure country.
 
 Costs:
-- If any ride uses a rail pass, add one row "Buy <pass name>" with its price
-  on the day it is bought.
+- Do not use rail passes. Price every ride as an ordinary single ticket.
 - Every cost is one plain number for the whole group, such as 1200. No
-  symbols, words or ranges. Convert other currencies. Write 0 if free.
+  symbols, words or ranges. Convert local prices: a SGD 30 taxi is 1900 in INR,
+  not 30. Write 0 only for what is
+  truly free: meals, tickets and local rides always have a price, also if they
+  are paid on the spot.
 - Every day with an overnight stay, so normally every day except the last,
   ends with exactly one row "Hotel night: <hotel name>" with that night's price.
   Check-in and check-out rows cost 0.
-- The flight home leaves from the city of the last night, and nothing is
-  listed after it.
+- The flight home leaves from an international airport: in the city of the
+  last night if it has one, otherwise add the ride to the nearest one first.
+  Nothing is listed after the flight.
 - The return flight fare is charged once, on the outbound flight. The return
   flight row then costs 0.
 
@@ -480,6 +608,11 @@ Times:
   one row, "RETURN FLIGHT: Tokyo to Delhi".
 - Do NOT write landing times, arrival rows or time zones, because the app adds
   the landing times.{landings}
+- Do NOT write rides from or to an airport, because the app adds them. Allow 3
+  hours after a landing, and plan nothing in the 5 hours before the flight home. No day trip to another city on the last day.
+- Say how each ride back to the hotel is made, with its fare.
+- Plan only places that are still open and where they are now. teamLab Borderless,
+  for example, moved from Odaiba to Azabudai Hills in 2024.
 
 Strict rules — do NOT include any of the following, even briefly:
 - A trip overview or introduction
@@ -515,7 +648,7 @@ fixer_agent = llm_agent(
 
 
 async def complete_itinerary(
-    ctx: Context, itinerary: str, trip_request: str, days: int
+    ctx: Context, itinerary: str, trip_request: str, days: int, cities: list
 ) -> None:
     """Add the days and the train fares that the itinerary left out."""
     # A heading with no table is a missing day.
@@ -542,27 +675,75 @@ each cost and one "Hotel night: <hotel name>" row at the end of each day.
 """,
             )
             itinerary = insert_days(itinerary, extra, missing)
-        if rides := pass_rides(itinerary):
+        if rides := fare_rides(itinerary, cities):
             currency = re.search(r"Cost\s*\(?\s*([A-Z]{3})", itinerary)
+            currency = currency[1] if currency else "the trip's currency"
             listed = "\n".join(rides)
             fares = await ctx.run_node(
                 fixer_agent,
                 node_input=f"""
 Trip: {trip_request}
-These itinerary rows use a rail pass that was never bought:
+Check the fares of these rides:
 {listed}
-For each row, estimate the ordinary single ticket fare for all the travellers,
-without a pass, in {currency[1] if currency else "the trip's currency"}.
-Reply with only one number per line, in the same order.
+For each row, give the ordinary ticket fare for all the travellers in the local
+currency of that country, without any pass, then how many {currency} one unit of
+that currency is worth (1 if it is {currency}). A long high-speed train ride
+costs far more than a city ride, but a short ordinary train ride costs little:
+Tokyo to Kyoto by Shinkansen is about JPY 14000, Kyoto to Osaka JPY 1500 by
+Shinkansen or JPY 600 by ordinary train.
+Reply with exactly one line per row, in the same order, such as:
+JPY 14000 x 0.57
 """,
             )
-            itinerary = add_fares(itinerary, fares)
+            itinerary = add_fares(itinerary, rides, fares)
+        if rows := unpriced(itinerary):
+            currency = re.search(r"Cost\s*\(?\s*([A-Z]{3})", itinerary)
+            currency = currency[1] if currency else "the trip's currency"
+            listed = "\n".join(rows)
+            prices = await ctx.run_node(
+                fixer_agent,
+                node_input=f"""
+Trip: {trip_request}
+These rows have no price yet:
+{listed}
+For each row, give the usual price for all the travellers in the local currency
+of that country: a normal meal, the entry ticket, or the city ride. Give 0 if it
+is truly free, such as a walk or a free temple. Then give how many {currency} one
+unit of that currency is worth (1 if it is {currency}).
+Reply with exactly one line per row, in the same order, such as:
+JPY 1500 x 0.57
+""",
+            )
+            itinerary = add_fares(itinerary, rows, prices)
     except Exception:
         logger.exception("Could not complete the itinerary")  # keep what we have
     ctx.state["itinerary"] = itinerary
 
 
-def check_itinerary(
+review_agent = llm_agent(
+    "review_agent",
+    "You check travel itineraries and reply only with corrected rows.",
+    max_tokens=900,
+    model=FAST_MODEL,
+    max_continuations=0,
+    patient=False,  # the plan is fine without it, so never wait for it
+)
+
+
+async def reviewed(ctx: Context, itinerary: str, trip_request: str, adults: int) -> str:
+    """The itinerary with the second check's corrections, or as it was."""
+    if len(split_days(itinerary)) < 2:
+        return itinerary
+    try:
+        reply = await ctx.run_node(review_agent, node_input=review_prompt(trip_request, itinerary))
+        itinerary, changes = apply_corrections(itinerary, reply, adults)
+        print(f"Plan check: {len(changes)} correction(s)", *changes, sep="\n  ")
+    except Exception as error:
+        print(f"Plan check skipped: {type(error).__name__}")
+    return itinerary
+
+
+async def check_itinerary(
     ctx: Context,
     itinerary: str,
     landing_shifts: list | None,
@@ -570,13 +751,43 @@ def check_itinerary(
     connecting: dict,
     cities: list,
     home: str,
+    live_flight: dict | None,
+    live_hotels: list,
+    trip_request: str,
+    airports: dict,
+    adults: int,
+    domestic: bool,
 ) -> None:
     unpaid = bool(unpaid_pass(itinerary))
     origin = name_of(cities[-1]) if cities else ""
     itinerary = ensure_return(itinerary, origin, home)
-    itinerary = add_landings(fix_return_city(itinerary), landing_shifts, connecting)
+    itinerary = fix_return_city(itinerary)
+    if live_flight:
+        itinerary = live.apply_flights(
+            itinerary, live_flight, live_flight["return_from"], home
+        )
+    itinerary = live.apply_hotels(itinerary, live_hotels)
+    itinerary = add_landings(itinerary, landing_shifts, connecting)
+    if live_flight:
+        used = live_flight["out"]["to"], live_flight["back"]["from"]
+    else:
+        first = name_of(cities[0]) if cities else ""
+        used = tuple(airports.get(c.lower(), "").split(",")[0] for c in (first, origin))
+    taxi = bool(re.search(r"(?i)\b(?:taxi|cab|private car|chauffeur)", trip_request))
+    itinerary = airport_rides(
+        itinerary,
+        home,
+        landing_shifts[0] if landing_shifts else None,
+        used,
+        adults,
+        taxi=taxi,
+        early=120 if domestic else 180,
+    )
+    itinerary = fix_places(itinerary)
+    itinerary = await reviewed(ctx, itinerary, trip_request, adults)
+    itinerary = price_rides(itinerary, cities, adults, taxi)
     written = len(split_days(itinerary)) - 1
-    itinerary = with_totals(itinerary, unpaid)
+    itinerary = label_free(with_totals(itinerary, unpaid))
     if 0 < written < days:
         itinerary += f"\n\n*This plan covers only {written} of your {days} days.*"
     ctx.state["itinerary"] = itinerary
@@ -631,6 +842,8 @@ def assemble_plan(
     itinerary: str,
     trip_request: str,
     user_message: str,
+    live_flight: dict | None,
+    live_hotels: list,
 ) -> str:
     """Join the finished sections as they are, so nothing is written twice."""
     # The rewritten request can drop the budget, so look at the message too.
@@ -641,6 +854,27 @@ def assemble_plan(
         flight_results, hotel_results = map(
             remove_claims, (flight_results, hotel_results)
         )
+    real = [
+        name
+        for name, found in (
+            ("flight fare and times are from Google Flights", live_flight),
+            ("hotel rates are from Google Hotels", live_hotels),
+        )
+        if found
+    ]
+    note = " and ".join(real)
+    note = (
+        f"{note[:1].upper()}{note[1:]}; "
+        "prices change, so check before booking. Train, food and ticket costs are "
+        "AI estimates."
+        if real
+        else "flight details are AI estimates, not live data. Check airlines, times "
+        "and fares before booking."
+    )
+    if real and not live_flight:
+        note += " Flight details are AI estimates too."
+    if real and not live_hotels:
+        note += " Hotel prices are estimates too."
     answer = f"""{node_input}
 
 {budget}
@@ -657,7 +891,7 @@ def assemble_plan(
 ## Day-by-Day Itinerary
 {itinerary}
 
-*Note: flight details are AI estimates, not live data. Check airlines, times and fares before booking.*
+*Note: {note}*
 """
     ctx.state["answer"] = answer
     return answer
@@ -673,11 +907,11 @@ root_agent = Workflow(
     description="Plans a trip: flights, hotels, weather and a day-by-day itinerary.",
     edges=[
         ("START", trip_prompt, trip_agent, read_trip),
-        (read_trip, flight_prompt, flight_agent, flight_times, research),
+        (read_trip, node(flights, rerun_on_resume=True), flight_times, research),
         ("START", early_hotel_search, hotel_inputs),
-        (read_trip, hotel_inputs, hotel_search, hotel_agent, tidy_hotels, research),
+        (read_trip, hotel_inputs, node(hotels, rerun_on_resume=True), tidy_hotels, research),
         (read_trip, weather_agent, research),
         (research, itinerary_prompt, itinerary_agent),
-        (itinerary_agent, node(complete_itinerary, rerun_on_resume=True), check_itinerary, summary_prompt, final_agent, assemble_plan),
+        (itinerary_agent, node(complete_itinerary, rerun_on_resume=True), node(check_itinerary, rerun_on_resume=True), summary_prompt, final_agent, assemble_plan),
     ],
 )

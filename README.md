@@ -43,11 +43,11 @@ The agents form one ADK `Workflow`, defined in
 | Step | What it does |
 |---|---|
 | **trip_agent** | Reads the request. Merges follow-ups such as "make it cheaper" into the previous trip. |
-| **flight_agent** | Suggests airports, airlines, flight time and a fare range. |
-| **hotel_agent** | Picks hotels from a live Tavily web search, called over MCP. |
+| **flights** | Real fares and times from Google Flights through SerpApi, or an estimate by **flight_agent** without it. |
+| **hotels** | Real nightly rates from Google Hotels through SerpApi, or a list by **hotel_agent** from a Tavily web search over MCP. |
 | **weather_agent** | Formats OpenWeather data. Plain code, no LLM. |
 | **itinerary_agent** | Writes the day-by-day plan with costs. |
-| **Checks and totals** | Plain code. Works out landing times across time zones, adds up the costs, fills in missing days or train fares, and compares the total with your budget. |
+| **Checks and totals** | Plain code. Works out landing times across time zones, adds up the costs, fills in missing days, rechecks fares between cities, and compares the total with your budget. |
 | **final_agent** | Writes the summary. |
 
 The flight, hotel and weather steps run at the same time. Each section appears
@@ -93,6 +93,7 @@ Copy `.env.example` to `.env` and fill it in.
 |---|---|
 | `GROQ_API_KEY` | The language models |
 | `TAVILY_API_KEY` | Hotel search |
+| `SERPAPI_API_KEY` | Optional. Real flight fares and hotel rates ([serpapi.com](https://serpapi.com), 250 free searches a month) |
 | `OPENWEATHER_API_KEY` | Weather |
 | `DATABASE_URL` | Saved plans. ADK creates its own tables on first use. |
 | `MUSAFIR_MODEL`, `MUSAFIR_FAST_MODEL` | Optional. Other models, as [LiteLLM names](https://docs.litellm.ai/docs/providers). |
@@ -149,9 +150,10 @@ then the complete plan.
 
 ## Known limits
 
-- **Flight details are AI estimates.** There is no live flight data, so check
-  airlines, times and fares before booking. Costs in the itinerary are
-  estimates too.
+- **Train, food and ticket costs are AI estimates.** Without `SERPAPI_API_KEY`,
+  or when a search fails, flights and hotel rates are estimates too, and the
+  plan says which. One trip uses about five SerpApi searches. On trips to
+  several countries, flights between them are estimated.
 - **The models run on Groq, not Gemini.** The agents use Google ADK, with
   `gpt-oss-120b` and `gpt-oss-20b` reached through LiteLLM.
 - **It has not been load tested.** Groq's rate limits can slow a plan down.
@@ -167,6 +169,7 @@ then the complete plan.
 |---|---|
 | `app.py` | FastAPI server, streaming and saved plans |
 | `musafir/agent.py` | The agents, their prompts and the workflow |
+| `musafir/live.py` | Real flight fares and hotel rates |
 | `musafir/tools.py` | Hotel search and weather lookups |
 | `musafir/weather.py` | The weather section |
 | `musafir/flights.py` | Time differences and landing times |

@@ -35,24 +35,27 @@ class ContinuingLlm(LiteLlm):
     """Asks the model to carry on when its answer hits the output limit."""
 
     _max_continuations: int = PrivateAttr()
+    _patient: bool = PrivateAttr()  # False: give up instead of waiting
 
-    def __init__(self, model: str, max_continuations: int):
+    def __init__(self, model: str, max_continuations: int, patient: bool = True):
         # These are reasoning models: low effort stops the thinking from
         # using up the output limit before the answer starts.
         super().__init__(model=model, reasoning_effort="low", drop_params=True)
         self._max_continuations = max_continuations
+        self._patient = patient
 
     async def _respond(self, llm_request):
         """One response. After a rate limit, waits as long as Groq asks."""
         for tries in range(6):
             try:
                 # Not streaming, so there is exactly one response.
-                async for response in super().generate_content_async(llm_request):
-                    pass
+                async with asyncio.timeout(None if self._patient else 8):
+                    async for response in super().generate_content_async(llm_request):
+                        pass
                 return response
             except RateLimitError as error:
                 wait = asked_wait(str(error))
-                if wait is None or wait > MAX_WAIT or tries == 5:
+                if not self._patient or wait is None or wait > MAX_WAIT or tries == 5:
                     raise
                 print(f"Groq's per-minute limit reached, waiting {wait + 0.5:.1f}s")
                 await asyncio.sleep(wait + 0.5)

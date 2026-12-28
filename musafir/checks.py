@@ -7,6 +7,13 @@ from .costs import read_cost
 HEADING = r"[ \t#*]*Day\s*\d+(?![^\n]*total)"
 PASS = re.compile(r"\b(?:JR|rail|Eurail|Interrail)[\s-]*pass\b", re.I)
 NOT_A_RIDE = re.compile(r"\b(?:buy|purchase|activate|collect|exchange|pick up)\b", re.I)
+RIDE = re.compile(r"\b(?:train|shinkansen|rail|bus|ferry|coach|rapid|express|JR)\b", re.I)
+# Always paid for, so a 0 here means that the model skipped the prices.
+PAID = re.compile(
+    r"\b(?:lunch|dinner|meal|food tour|museum|tickets?|cruise|ceremony|aquarium)\b", re.I
+)
+# Paid for elsewhere: the return flight in the outbound fare, the room's extras.
+INCLUDED = re.compile(r"\b(?:flight|breakfast|(?<!not )included|check[\W_]?(?:in|out))\b", re.I)
 
 
 def split_days(itinerary: str) -> list[str]:
@@ -34,29 +41,102 @@ def unpaid_pass(itinerary: str) -> str | None:
     return rows[0] if rows and all(cost == 0 for cost in costs) else None
 
 
-def pass_rides(itinerary: str) -> list[str]:
-    """Rides on a pass that is never paid for, so each needs its own fare."""
-    if not unpaid_pass(itinerary):
+def fare_rides(itinerary: str, cities: list) -> list[str]:
+    """Rides between cities, or on a pass, to price one by one.
+    None if a pass is bought, because then the rides are paid for."""
+    rows = [r for r in itinerary.splitlines() if "|" in r]
+    bought = [r for r in rows if PASS.search(r) and NOT_A_RIDE.search(r)]
+    if any(read_cost(last_cell(r), "") for r in bought):
         return []
+    places = "|".join(re.escape(c.split(",")[0].strip()) for c in cities if c)
+
+    def between_cities(row: str) -> bool:
+        return bool(
+            places
+            and RIDE.search(row)
+            and re.search(r"→|->|\bto\b", row)
+            and re.search(rf"(?i)\b(?:{places})\b", row)
+        )
+
     return [
-        row
-        for row in itinerary.splitlines()
-        if "|" in row and PASS.search(row) and not NOT_A_RIDE.search(row)
+        r
+        for r in rows
+        if (PASS.search(r) or between_cities(r))
+        and not NOT_A_RIDE.search(r)
+        and not re.search(r"(?i)\bflight\b", r)
     ]
 
 
-def add_fares(itinerary: str, reply: str) -> str:
-    """Charge each ride its single fare: one number per line, in order."""
-    rows = pass_rides(itinerary)
-    fare = r"\W*(?:[A-Z]{3})?\W*(\d[\d,]*)\W*(?:[A-Z]{3})?\W*"
-    fares = [m[1] for line in reply.splitlines() if (m := re.fullmatch(fare, line))]
-    if not rows or len(fares) != len(rows):
+def unpriced(itinerary: str) -> list[str]:
+    """The rows that cost 0, if some of them cannot be free."""
+    rows = [
+        r
+        for r in itinerary.splitlines()
+        if re.match(r"\|\s*\d", r)
+        and read_cost(last_cell(r), "") == 0
+        and not INCLUDED.search(r)
+    ]
+    return rows if any(PAID.search(r) for r in rows) else []
+
+
+def last_cell(row: str) -> str:
+    return row.strip(" |").split("|")[-1].strip(" *")
+
+
+def add_fares(itinerary: str, rows: list[str], reply: str) -> str:
+    """Charge each ride its fare. One line per ride, such as "JPY 14,000 x 0.57":
+    the local fare and the exchange rate. The app does the multiplying."""
+    line = r"(?m)^\W*(?:\d+[.)]\s+)?([A-Z]{3})\s*(\d[\d,]*(?:\.\d+)?)\s*[x×*]\s*(\d*\.?\d+)\W*$"
+    fares = re.findall(line, reply)
+    if len(fares) != len(rows):
         return itinerary
-    for row, price in zip(rows, fares):
+    for row, (currency, local, rate) in zip(rows, fares):
         time, activity, *_ = row.strip().strip("|").split("|")
-        priced = f"| {time.strip()} | {activity.strip()}, single fare estimate | {price} |"
+        activity = re.sub(r"\s*\([^)]*pass\b[^)]*\)", "", activity, flags=re.I)
+        activity = re.sub(rf"(?i),?\s*(?:using|with|on)\s+(?:the\s+)?{PASS.pattern}", "", activity)
+        amount = float(local.replace(",", ""))
+        if not amount:  # it really is free
+            continue
+        activity = re.sub(r"\s*\([^)]*\b(?:free|omitted|not included|self\W?pay)\b[^)]*\)", "", activity, flags=re.I)
+        about = "fare about" if RIDE.search(row) else "about"
+        priced = (
+            f"| {time.strip()} | {activity.strip()} ({about} {currency} {amount:,.0f}) "
+            f"| {round(amount * float(rate)):,} |"
+        )
         itinerary = itinerary.replace(row, priced, 1)
     return itinerary
+
+
+def label_free(itinerary: str) -> str:
+    """Say why a row costs nothing, instead of showing 0."""
+    lines = itinerary.splitlines()
+    for number, line in enumerate(lines):
+        cells = line.strip().strip("|").split("|")
+        if len(cells) != 3 or cells[2].strip() != "0":
+            continue
+        activity = cells[1]
+        if PASS.search(activity):
+            label = "Not priced"
+        elif INCLUDED.search(activity):
+            label = "Included"
+        elif RIDE.search(activity) and not re.search(r"\bwalk", activity, re.I):
+            label = "Not priced"
+        else:
+            label = "Free"
+        lines[number] = f"|{cells[0]}|{activity}| {label} |"
+    return "\n".join(lines)
+
+
+# Places that models still send people to.
+CLOSED = re.compile(r"Daikanransha|Palette Town|VenusFort|Oedo Onsen|Robot Restaurant|\bThe Pointe\b", re.I)
+
+
+def fix_places(itinerary: str) -> str:
+    """Drop closed places, and put teamLab Borderless where it moved to in 2024."""
+    rows = [r for r in itinerary.splitlines() if not ("|" in r and CLOSED.search(r))]
+    return re.sub(
+        r"(?i)(teamlab borderless)(?![^|\n]*azabudai)[^|\n]*", r"\1, Azabudai Hills ", "\n".join(rows)
+    )
 
 
 DEFUNCT = r"\**\b(?:Vistara|GoAir|Go First|Jet Airways)\b\**(?:\s*\([^)\n]*\))?"

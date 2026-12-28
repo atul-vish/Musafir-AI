@@ -23,15 +23,19 @@ from sqlalchemy.pool import StaticPool
 
 import app
 from app import run_travel_agent, saving, warm_up
-from musafir import tools
+from musafir import live, tools
 from musafir.agent import root_agent, travel_days
 from musafir.budget import check_budget, read_budget, remove_claims
 from musafir.checks import (
     add_fares,
     drop_defunct_airlines,
     drop_repeated_hotels,
+    fare_rides,
+    fix_places,
     insert_days,
+    label_free,
     unpaid_pass,
+    unpriced,
 )
 from musafir.costs import with_totals
 from musafir.flights import (
@@ -47,6 +51,8 @@ from musafir.flights import (
     split_row,
 )
 from musafir.llm import INCOMPLETE, NOT_GENERATED, asked_wait
+from musafir.review import apply_corrections, numbered
+from musafir.rides import airport_rides, price_rides
 from musafir.weather import format_weather
 
 NOON = 1798804800  # 2027-01-01 12:00 UTC
@@ -80,8 +86,11 @@ def replies(monkeypatch):
         "day-by-day": ["DAYS"],
         "booking assistant": ["SUMMARY"],
         "missing from": ["<error>"],
+        "check travel": ["<error>"],
     }
     replies["prompts"] = []
+    monkeypatch.delenv("SERPAPI_API_KEY", raising=False)
+    live.cache.clear()
 
     async def acompletion(self, model, messages, tools, **kwargs):
         system, user = messages[0]["content"], messages[-1]["content"]
@@ -300,8 +309,8 @@ def test_app_adds_up_the_costs(replies):
     replies["day-by-day"][:] = [f"{first}{wrong}\n{last}"]
     state = plan("2 days in Dubai")
     assert "| **Day 1 total** | | **INR 24,000** |\n" in state["itinerary"]
-    assert "| **Day 2 total** | | **INR 1,200** |" in state["itinerary"]
-    assert "Trip total: INR 25,200** (days: 2, hotel nights: 1)" in state["answer"]
+    assert "| **Day 2 total** | | **INR 1,376** |" in state["itinerary"]  # with a ride there
+    assert "Trip total: INR 25,376** (days: 2, hotel nights: 1)" in state["answer"]
     assert "99" not in state["itinerary"]
 
 
@@ -586,18 +595,56 @@ def test_missing_day_goes_before_the_flight_home():
     assert "Too many" not in fixed and "Sure" not in fixed
 
 
-def test_rides_on_an_unbought_pass_get_their_own_fare():
+def test_train_fares_are_checked_and_multiplied_by_the_app():
     rides = day(
         1,
-        ("Shinkansen to Osaka", "15,000"),
-        ("Train to Nara using JR Pass", "0"),
-        ("Back from Nara (JR Pass)", "0"),
+        ("Shinkansen Tokyo → Kyoto (JR Pass), single fare estimate", "910"),
+        ("Bus to Lake Chuzenji (covered by JR Pass)", "0"),
+        ("Metro to Asakusa", "200"),
+        ("Flight: Delhi to Tokyo", "80000"),
     )
-    fixed = add_fares(rides, "INR 500\n500.")
-    assert "Train to Nara using JR Pass, single fare estimate | 500 |" in fixed
-    assert "Buy" not in fixed and unpaid_pass(fixed) is None
-    assert add_fares(rides, "about 500 each") == rides
-    assert unpaid_pass(day(1, ("Waterpark day pass", "0"))) is None
+    found = fare_rides(rides, ["Tokyo,JP", "Kyoto,JP"])
+    assert len(found) == 2
+    fixed = add_fares(rides, found, "JPY 14,000 x 0.57\nJPY 1250 x 0.57")
+    assert "Tokyo → Kyoto, single fare estimate (fare about JPY 14,000) | 7,980 |" in fixed
+    assert "Lake Chuzenji (fare about JPY 1,250) | 712 |" in fixed and "Pass" not in fixed
+    assert add_fares(rides, found, "about 8000 each") == rides
+    bought = rides + day(2, ("Buy JR Pass", "30000"))
+    assert fare_rides(bought, ["Tokyo,JP", "Kyoto,JP"]) == []
+
+
+def test_meals_get_a_real_price():
+    text = day(
+        1,
+        ("Breakfast at hotel", "0"),
+        ("Dinner in Shibuya", "0"),
+        ("Stroll Gion", "0"),
+    )
+    rows = unpriced(text)
+    assert [r.split("|")[2].strip() for r in rows] == ["Dinner in Shibuya", "Stroll Gion"]
+    fixed = add_fares(text, rows, "JPY 3000 x 0.5\nJPY 0 x 0.5")
+    assert "| Dinner in Shibuya (about JPY 3,000) | 1,500 |" in fixed
+    assert "| Stroll Gion | 0 |" in fixed
+    assert unpriced(day(1, ("Stroll Gion", "0"))) == []
+
+
+def test_zero_costs_say_why():
+    text = day(
+        1,
+        ("Check‑in at hotel", "0"),
+        ("Breakfast at hotel", "0"),
+        ("Flight: Tokyo to Delhi", "0"),
+        ("Stroll Gion", "0"),
+        ("Lunch", "1,200"),
+    )
+    labelled = label_free(text)
+    assert labelled.count("| Included |") == 3 and "| Stroll Gion | Free |" in labelled
+    assert "1,200" in labelled and "| 0 |" not in labelled
+
+
+def test_return_city_is_kept_when_an_arrow_goes_there():
+    text = LAST_DAYS.replace("Relax in Osaka Bay Area park", "Train Osaka → Tokyo")
+    assert fix_return_city(text) == text
 
 
 @pytest.mark.parametrize(
@@ -628,10 +675,10 @@ def test_plan_gets_the_missing_day_and_fare(replies):
     replies["day-by-day"][:] = [
         day(1, ("Shinkansen (JR Pass)", "0")) + day(2, ("RETURN FLIGHT: Tokyo to Delhi", "0"))
     ]
-    replies["missing from"][:] = [day(2, ("Temple", "500")), "800"]
+    replies["missing from"][:] = [day(2, ("Temple", "500")), "JPY 1400 x 0.57"]
     answer = plan("3 day Japan trip")["answer"]
     assert "Day 3 total" in answer and "Temple" in answer
-    assert "Trip total: INR 1,300**" in answer and "covers only" not in answer
+    assert "Trip total: INR 1,298**" in answer and "covers only" not in answer
 
 
 def test_plan_says_what_is_left_out_if_the_fix_fails(replies):
@@ -881,3 +928,452 @@ def test_public_site_limits_each_visitor(replies, monkeypatch):
         app.app.state.sessions = real
     assert codes == [200] * app.DAILY_PLANS + [429]
     assert (other, too_long, uncounted) == (200, 400, 200)
+
+
+def segment(leaves, lands, price, token=None):
+    """One priced option, shaped like SerpApi's Google Flights answer."""
+    option = {
+        "price": price,
+        "total_duration": 500,
+        "flights": [
+            {
+                "airline": "Japan Airlines",
+                "flight_number": "JL 30",
+                "departure_airport": {"id": "DEL", "time": leaves},
+                "arrival_airport": {"id": "HND", "time": lands},
+            }
+        ],
+    }
+    return option | ({"departure_token": token} if token else {})
+
+
+@pytest.fixture
+def serpapi(replies, monkeypatch):
+    monkeypatch.setenv("SERPAPI_API_KEY", "secret")
+    searches = []
+
+    async def search(**params):
+        searches.append(params)
+        if params["engine"] == "google_hotels":
+            city = params["q"].removeprefix("hotels in ")
+            return {
+                "properties": [
+                    {"name": f"Inn {city}", "type": "hotel", "overall_rating": 4.2,
+                     "rate_per_night": {"extracted_lowest": 5200}},
+                    {"name": f"Poor {city}", "type": "hotel", "overall_rating": 2.0,
+                     "rate_per_night": {"extracted_lowest": 900}},
+                ]
+            }
+        if "departure_token" in params:
+            return {"best_flights": [segment("2027-03-03 11:00", "2027-03-03 17:30", 71000)]}
+        return {"best_flights": [segment("2027-03-01 20:10", "2027-03-02 07:45", 68000, "t")]}
+
+    monkeypatch.setattr(live, "search", search)
+    replies["JSON"][:] = [
+        '{"request": "3 day Japan trip", "city": "Tokyo,JP", "days": 3, '
+        '"from_city": "Delhi,IN", "start_date": "2027-03-01", "currency": "INR", '
+        '"airports": {"Delhi": "DEL", "Tokyo": "HND,NRT"}}'
+    ]
+    replies["day-by-day"][:] = [
+        timed_day(1, ("07:00", "OUTBOUND FLIGHT: Delhi to Tokyo", 9), ("22:00", "Hotel night: Made Up", 1))
+        + timed_day(2, ("09:00", "Temple", 5), ("22:00", "Hotel night: Inn Tokyo", 1))
+        + timed_day(3, ("10:00", "Museum", 5), ("15:00", "RETURN FLIGHT: Tokyo to Delhi", 0))
+    ]
+    replies["day-by-day"][0] = replies["day-by-day"][0].replace("Dubai", "Tokyo")
+    return searches
+
+
+def test_real_flights_and_hotel_rates_replace_the_models(serpapi, replies):
+    state = plan("3 day Japan trip from Delhi")
+    itinerary, answer = state["itinerary"], state["answer"]
+    assert "| 20:10 | Flight: Delhi to Tokyo, lands at 07:45 the next day local time | 71000 |" in itinerary
+    assert "| 11:00 | Flight: Tokyo to Delhi, lands at 17:30 local time | Included |" in itinerary
+    assert "Museum" not in itinerary  # too close to the flight
+    assert itinerary.count("| Hotel night: Inn Tokyo | 5200 |") == 1  # night 1 is on the plane
+    assert "Made Up" not in itinerary and "Poor" not in answer
+    assert "JL 30" in answer and "INR 71,000 round trip" in answer
+    assert "from Google Flights and hotel rates are from Google Hotels" in answer
+    assert not any("flight planner" in p or "Give exactly these" in p for p in replies["prompts"])
+    assert [s.get("departure_id") for s in serpapi if s["engine"] == "google_flights"] == ["DEL", "DEL"]
+    assert "secret" not in str(state)
+
+
+def test_estimates_are_used_when_the_search_fails(serpapi, monkeypatch):
+    async def search(**params):
+        return None
+
+    monkeypatch.setattr(live, "search", search)
+    answer = plan("3 day Japan trip from Delhi")["answer"]
+    assert "FLIGHTS" in answer and "HOTELS" in answer
+    assert "flight details are AI estimates" in answer
+
+
+def flight_option(price, leaves, lands):
+    return {
+        "price": price,
+        "flights": [
+            {"departure_airport": {"time": f"2027-01-30 {leaves}"}, "arrival_airport": {"time": f"2027-01-30 {lands}"}}
+        ],
+    }
+
+
+def test_flights_at_night_count_as_dearer():
+    night, day_, dear = (
+        flight_option(27434, "04:30", "07:55"),
+        flight_option(27434, "19:40", "23:10"),
+        flight_option(44096, "10:20", "14:00"),
+    )
+    assert live.options({"best_flights": [night, dear, day_]}) == [day_, night, dear]
+
+
+def test_osaka_is_not_flown_to_through_its_domestic_airport():
+    assert live.airports("ITM,ITM") == "KIX" and live.airports("NRT,HND") == "HND,NRT"
+
+
+def test_a_missing_hotel_night_is_charged():
+    hotels = [{"name": n, "city": "Osaka", "rate": r} for n, r in (("Other", 1), ("Inn - Namba", 2258))]
+    days = (
+        "Day 1 – Osaka – A\n| Time | Activity | Cost INR |\n|---|---|---|\n| 22:00 | Hotel night: Inn – Namba | 9 |\n\n"
+        "Day 2 – Osaka – B\n| Time | Activity | Cost INR |\n|---|---|---|\n| 20:00 | Dinner | 5 |\n\n"
+        "Day 3 – Osaka – C\n| Time | Activity | Cost INR |\n|---|---|---|\n| 09:00 | RETURN FLIGHT: Osaka to Delhi | 0 |\n"
+    )
+    fixed = live.apply_hotels(days, hotels)
+    assert fixed.count("| Hotel night: Inn - Namba | 2258 |") == 2
+    assert fixed.index("Dinner") < fixed.rindex("Hotel night") < fixed.index("Day 3")
+    assert live.apply_hotels(days, []) == days
+    twice = days.replace("| 22:00 |", "| 13:00 | Hotel night: Other | 1 |\n| 22:00 |")
+    assert live.apply_hotels(twice, hotels) == fixed
+
+
+FLYING = (
+    timed_day(1, ("22:45", "Flight: Delhi to Tokyo, lands at 13:10 the next day local time", 76134))
+    + timed_day(
+        2,
+        ("14:10", "Taxi from Narita Airport to hotel", 2000),
+        ("15:00", "Check-in", 0),
+        ("16:00", "Walk to Senso-ji", 0),
+        ("21:00", "Return to hotel", 0),
+        ("22:00", "Hotel night: Inn", 1896),
+    )
+    + timed_day(
+        3,
+        ("06:00", "Breakfast", 0),
+        ("06:30", "Check-out", 0),
+        ("07:00", "Taxi to Narita Airport", 3000),
+        ("08:00", "Souvenirs", 500),
+        ("11:15", "Flight: Tokyo to Delhi, lands at 19:50 local time", 0),
+    )
+)
+
+
+def rides(text=FLYING, **options):
+    return airport_rides(text, "Delhi", 865, ("NRT", "NRT"), **options)
+
+
+def test_airport_rides_are_by_train_and_early_enough():
+    fixed = rides()
+    assert "| 14:10 | Narita Express or Skyliner train from the airport (NRT) to the city | 1670 |" in fixed
+    assert "| 15:40 | Check-in |" in fixed and "| 16:00 | Walk" in fixed
+    # 11:15 less 3 hours and the 90 minute ride.
+    assert "| 06:45 | Narita Express or Skyliner train to the airport (NRT) | 1670 |" in fixed
+    assert "| 06:30 | Check-out |" in fixed and "Souvenirs" not in fixed and "Taxi" not in fixed
+    assert fixed.index("to the airport") < fixed.index("Flight: Tokyo")
+
+
+def test_airport_rides_by_taxi_if_asked_or_before_the_first_train():
+    assert "Taxi from the airport" in rides(taxi=True)
+    assert "| 04:45 | Taxi to the airport (NRT) |" in rides(FLYING.replace("11:15", "09:15"))
+
+
+def test_a_flight_after_midnight_means_leaving_the_evening_before():
+    fixed = rides(FLYING.replace("11:15", "01:00"))
+    assert "| 20:30 | Narita Express or Skyliner train to the airport (NRT)" in fixed.split("Day 3")[0]
+    assert "Hotel night" not in fixed and "Souvenirs" not in fixed
+
+
+def test_only_walking_back_to_the_hotel_is_free():
+    text = day(1, ("Subway to Ginza", "300"), ("Return to hotel", "0"), ("Walk back to hotel", "0"), ("Stroll", "0"))
+    fixed = price_rides(text, ["Tokyo,JP"])
+    assert "| Return to hotel by public transport | 300 |" in fixed
+    assert "| Walk back to hotel | 0 |" in fixed and "| Stroll | 0 |" in fixed
+
+
+def test_the_plan_check_can_only_make_safe_corrections():
+    text = timed_day(
+        1,
+        ("09:00", "Metro to Odaiba", 300),
+        ("10:00", "Old Museum, Odaiba", 3500),
+        ("13:00", "Lunch", 30),
+        ("18:00", "Tower", 1000),
+        ("22:00", "Hotel night: Inn", 1896),
+    )
+    row = {name: next(i for i, line in enumerate(text.splitlines()) if name in line) for name in ("Metro", "Old Museum", "Lunch", "Tower", "Hotel")}
+    assert f"{row['Old Museum']} | 10:00 | Old Museum" in numbered(text) and "- | 22:00 | Hotel night" in numbered(text)
+    reply = f"""Here you go:
+{row['Old Museum']} | 10:30 | New Museum | 2100 | moved in 2024
+{row['Lunch']} | 13:00 | Lunch | 800 | too cheap
+{row['Tower']} | 23:30 | Tower | 1100 | small change, and after the hotel
+{row['Metro']} | 09:00 | Metro to Odaiba | 9000000 | nonsense
+{row['Hotel']} | 22:00 | Hotel night: Other | 5 | locked
+999 | 10:00 | Nowhere | 5 | no such row"""
+    fixed, changes = apply_corrections(text, reply)
+    assert "| 10:30 | New Museum | 2100 |" in fixed and "| 13:00 | Lunch | 800 |" in fixed
+    assert len(changes) == 2 and "Hotel night: Inn | 1896 |" in fixed and "| 18:00 | Tower | 1000 |" in fixed
+    assert apply_corrections(text, "OK")[1] == []
+    assert apply_corrections(text, f"{row['Tower']} | 18:00 | Lunch | 900 | already planned")[1] == []
+
+
+def test_the_plan_check_is_applied_and_added_up(serpapi, replies):
+    replies["check travel"][:] = ["OK"]
+    plan("3 day Japan trip from Delhi")
+    prompt = next(p for p in replies["prompts"] if "Check this itinerary" in p)
+    number = next(line.split(" |")[0] for line in prompt.splitlines() if "| Temple |" in line)
+    replies["check travel"][:] = [f"{number} | 09:00 | Open Temple | 700 | closed"]
+    itinerary = plan("3 day Japan trip from Delhi")["itinerary"]
+    assert "Open Temple | 700 |" in itinerary and "INR 6,602" in itinerary
+
+
+@pytest.mark.parametrize("reply", ["<limit>try again in 20s", "<error>", "Sorry, I cannot help"])
+def test_the_plan_goes_out_at_once_if_the_check_fails(serpapi, replies, reply, monkeypatch):
+    async def sleep(seconds):
+        raise AssertionError("waited for the check")
+
+    replies["check travel"][:] = [reply]
+    monkeypatch.setattr("musafir.llm.asyncio.sleep", sleep)
+    itinerary = plan("3 day Japan trip from Delhi")["itinerary"]
+    assert "Temple | 5 |" in itinerary and "Trip total" in itinerary
+
+
+def test_a_return_flight_too_early_for_the_train_counts_as_dearer():
+    early, later = flight_option(76134, "09:15", "19:50"), flight_option(80000, "11:15", "17:55")
+    for option in (early, later):
+        option["flights"][0]["departure_airport"]["id"] = "NRT"
+    assert live.options({"best_flights": [early, later]}, back=True) == [later, early]
+    assert live.options({"best_flights": [early, later]}) == [early, later]
+
+
+def test_known_closed_and_moved_places_are_fixed():
+    text = day(1, ("Visit teamLab Borderless (Odaiba)", "3500"), ("Ride the Daikanransha Ferris wheel", "1200"))
+    fixed = fix_places(text)
+    assert "| Visit teamLab Borderless, Azabudai Hills | 3500 |" in fixed and "Daikanransha" not in fixed
+    assert fix_places(fixed) == fixed
+    row = next(i for i, line in enumerate(text.splitlines()) if "teamLab" in line)
+    assert apply_corrections(text, f"{row} | 10:00 | Oedo Onsen Monogatari | 2500 | open")[1] == []
+
+
+def test_the_way_back_on_a_round_trip_ticket_is_included():
+    text = day(1, ("Express round-trip to Nikko", "5300"), ("Return to Tokyo (train)", "0"), ("Return to hotel", "0"))
+    fixed = label_free(price_rides(text, ["Tokyo,JP"]))
+    assert "Return to Tokyo (train), included in the round trip | Included |" in fixed
+    assert "Return to hotel by public transport | 176 |" in fixed
+
+
+def test_dates_and_travellers_are_not_made_up(serpapi, replies):
+    replies["JSON"][:] = [replies["JSON"][0].replace('"days": 3', '"days": 3, "adults": 2')]
+    state = plan("3 day Japan trip from Delhi")
+    assert state["adults"] == 1 and state["start_date"] == ""
+    state = plan("3 day Japan trip from Delhi for two in March")
+    assert state["adults"] == 2 and state["start_date"] == "2027-03-01"
+
+
+# Rows from a real plan.
+UENO = timed_day(
+    5,
+    ("10:00", "Subway to Ueno Park", 200),
+    ("13:00", "Lunch in Ueno", 1300),
+    ("16:30", "Subway return to hotel", 200),
+    ("18:00", "Dinner near hotel", 1500),
+    ("20:00", "Taxi back to hotel", 2000),
+    ("–", "Hotel night: HOTEL GRAPHY NEZU", 1896),
+)
+ROPPONGI = timed_day(
+    4,
+    ("15:30", "Subway to Tokyo Tower", 200),
+    ("18:00", "Dinner in Roppongi", 1500),
+    ("20:00", "Taxi back to hotel", 2000),
+)
+
+
+def test_no_ride_back_from_dinner_near_the_hotel():
+    fixed = price_rides(UENO, ["Tokyo,JP"])
+    assert "| 16:30 | Subway return to hotel | 200 |" in fixed
+    assert "| 20:00 | Walk back to hotel | 0 |" in fixed and "Taxi" not in fixed
+    walked = ROPPONGI.replace("Taxi back to hotel | 2000", "Return to hotel (walk) | 0")
+    assert "| Public transport back to hotel | 200 |" in price_rides(walked, ["Tokyo,JP"])
+    # Going out again after a rest does need a second ride.
+    out = price_rides(UENO.replace("Dinner near hotel", "Dinner in Roppongi"), ["Tokyo,JP"])
+    assert "| 20:00 | Public transport back to hotel | 200 |" in out
+
+
+def test_city_rides_are_by_public_transport():
+    assert "| 20:00 | Public transport back to hotel | 200 |" in price_rides(ROPPONGI, ["Tokyo,JP"])
+    assert "Taxi back to hotel | 2000 |" in price_rides(ROPPONGI, ["Tokyo,JP"], taxi=True)
+    late = ROPPONGI.replace("20:00", "23:45")
+    assert "Taxi back to hotel | 2000 |" in price_rides(late, ["Tokyo,JP"])
+    far = ROPPONGI.replace("Taxi back to hotel", "Taxi to Osaka")
+    assert "Taxi to Osaka | 2000 |" in price_rides(far, ["Tokyo,JP", "Osaka,JP"])
+
+
+def test_headings_say_when_the_traveller_arrives():
+    text = FLYING.replace("## Day 1 – Dubai", "**Day 1 – Tokyo – Arrival**  ").replace(
+        "## Day 2 – Dubai", "**Day 2 – Tokyo – First Evening**  "
+    )
+    fixed = rides(text)
+    assert "**Day 1 – Delhi – Departure**  \n" in fixed
+    assert "**Day 2 – Tokyo – First Evening – Arrival**  \n" in fixed
+    same_day = airport_rides(text.replace("22:45", "07:00"), "Delhi", 600, ("NRT", "NRT"))
+    assert "**Day 1 – Tokyo – Arrival**" in same_day and "First Evening**" in same_day
+
+
+def test_missing_rides_are_added_and_needless_ones_dropped():
+    text = timed_day(
+        2,
+        ("08:00", "Breakfast at hotel", 0),
+        ("09:30", "Taxi to Burj Khalifa + At The Top ticket", 4500),
+        ("13:00", "Lunch - food court", 800),
+        ("16:30", "Return to hotel", 0),
+        ("18:00", "Dinner - izakaya near hotel", 900),
+        ("20:00-22:30", "Evening stroll in Asakusa", 0),
+        ("23:00", "Hotel night: Inn", 1896),
+    ) + timed_day(
+        3,
+        ("10:00", "Gardens by the Bay", 2500),
+        ("18:30", "Light dinner at hotel lounge", 500),
+        ("22:30", "Return to hotel", 0),
+        ("23:00", "Hotel night: Inn", 1896),
+    )
+    fixed = price_rides(text, ["Dubai,AE"])
+    assert "| Public transport to Burj Khalifa + At The Top ticket | 4500 |" in fixed
+    second, third = fixed.split("## Day 3")
+    assert "| 19:30 | Public transport from the hotel |" in second
+    assert "| 22:45 | Public transport back to hotel |" in second
+    assert "| 09:30 | Public transport from the hotel |" in third
+    assert "22:30" not in third  # was at the hotel already
+
+
+def test_check_in_is_added_after_landing():
+    fixed = rides(FLYING.replace("| 15:00 | Check-in | 0 |\n", ""))
+    assert fixed.count("| 15:40 | Check-in at hotel | 0 |") == 1 and "| 16:00 | Walk" in fixed
+
+
+def test_a_long_journey_counts_as_dearer():
+    kuwait, direct = flight_option(34317, "07:00", "17:55"), flight_option(38669, "07:40", "10:25")
+    kuwait["total_duration"], direct["total_duration"] = 745, 255
+    assert live.options({"best_flights": [kuwait, direct]}) == [direct, kuwait]
+
+
+def test_the_plan_check_cannot_multiply_a_price_by_ten():
+    text = timed_day(1, ("09:00", "Tower", 1500), ("12:00", "Lunch", 30))
+    first = next(i for i, line in enumerate(text.splitlines()) if "Tower" in line)
+    reply = f"{first} | 09:00 | Tower | 15000\n{first + 1} | 12:00 | Lunch | 900"
+    fixed, _ = apply_corrections(text, reply)
+    assert "| Tower | 1500 |" in fixed and "| Lunch | 900 |" in fixed
+
+
+def test_hotels_in_the_next_city_are_left_out(monkeypatch):
+    async def search(**params):
+        rate = {"rate_per_night": {"extracted_lowest": 10}, "overall_rating": 4.5}
+        return {"properties": [{"name": n, **rate} for n in ("Four Points Sharjah", "Creek Inn")]}
+
+    monkeypatch.setattr(live, "search", search)
+    found = asyncio.run(live.city_hotels("Dubai", None, None, "INR", 1, False))
+    assert [hotel["name"] for hotel in found] == ["Creek Inn"]
+
+
+@pytest.mark.parametrize("way", ["Ride to hotel (public transport)", "MRT to Gather House"])
+def test_every_wording_of_the_way_back_counts_once(way):
+    text = timed_day(
+        2,
+        ("09:30", "MRT to Chinatown", 158),
+        ("19:30", "Dinner at Clarke Quay", 1900),
+        ("20:30", way, 158),
+        ("22:00", "Hotel night: Gather House on 65 South Bridge Road", 2557),
+    )
+    assert price_rides(text, ["Singapore,SG"]).count("158") == 2
+
+
+def test_going_back_to_pack_needs_a_ride():
+    text = timed_day(1, ("22:00", "Hotel night: Inn", 9)) + timed_day(
+        2, ("10:00", "Metro to Dubai Mall", 180), ("14:30", "Free time / pack at hotel", 0)
+    )
+    fixed = price_rides(text, ["Dubai,AE"])
+    assert fixed.index("back to hotel | 180 |") < fixed.index("pack at hotel")
+
+
+def test_a_priced_meal_does_not_say_free():
+    text = day(1, ("Dinner (free entry, meal cost omitted)", "0"))
+    assert "| Dinner (about AED 60) | 1,440 |" in add_fares(text, unpriced(text), "AED 60 x 24")
+
+
+def test_the_hotel_night_ends_the_day_and_its_name_counts_on_the_last_day():
+    text = timed_day(
+        1, ("10:00", "MRT to Chinatown", 200), ("22:30", "Tower", 9), ("00:00", "Hotel night: Gather House", 2557)
+    ) + timed_day(
+        2,
+        ("10:00", "MRT to Orchard Road", 200),
+        ("14:00", "Taxi back to Gather House & check-out", 900),
+    )
+    fixed = price_rides(text, ["Singapore,SG"])
+    assert "| 23:59 | Hotel night" not in fixed and "| 22:30 | Hotel night: Gather House | 2557 |" in fixed
+    assert fixed.split("## Day 2")[1].count("| 200 |") == 2  # there and back, once each
+
+
+def test_the_plan_check_keeps_meals_and_adds_no_repeats():
+    text = timed_day(
+        1, ("17:00", "Visit Al\u2011Fahidi Fort", 100), ("19:00", "Dinner at Al Seef", 1300), ("21:00", "Souk", 0)
+    )
+    first = next(i for i, line in enumerate(text.splitlines()) if "Fort" in line)
+    for reply in (f"{first + 1} | 19:00 | Dubai Frame | 350", f"{first + 2} | 21:00 | Visit Al-Fahidi Fort | 350"):
+        assert apply_corrections(text, reply)[1] == []
+
+
+def test_a_ticket_or_tour_bus_does_not_set_the_usual_fare():
+    text = timed_day(
+        1,
+        ("10:00", "Gardens by the Bay", 1767),
+        ("16:30", "Return to hotel", 0),
+        ("18:30", "Night Safari (entry + tram)", 4370),
+        ("22:30", "Return to hotel", 0),
+        ("23:00", "Hotel night: Gather House", 2557),
+    )
+    fixed = price_rides(text, ["Singapore,SG"])
+    assert fixed.count("| 176 |") == 4 and "| Night Safari (entry + tram) | 4370 |" in fixed
+    bus = price_rides(text.replace("Gardens by the Bay", "Big Bus city loop"), ["Singapore,SG"])
+    assert "| 440 |" in bus and bus.count("| 1767 |") == 1
+
+
+def test_the_closed_pointe_in_dubai_is_dropped():
+    text = timed_day(5, ("11:30", "Stroll at The Pointe", 0), ("13:00", "Lunch at Vantage Point", 900))
+    assert "Pointe" not in fix_places(text) and "Vantage Point" in fix_places(text)
+
+
+def test_a_meal_with_its_cost_not_included_gets_a_price():
+    text = day(1, ("Dinner at Al Mahara (cost not included)", "0"))
+    assert "| Dinner at Al Mahara (about AED 60) | 1,440 |" in add_fares(text, unpriced(text), "AED 60 x 24")
+    assert unpriced(day(1, ("Lunch (included in the tour)", "0"))) == []
+
+
+def test_a_ride_to_a_walk_or_an_entrance_costs_the_usual_fare():
+    text = timed_day(
+        1,
+        ("09:30", "Public transport to Little India for a cultural walk", 0),
+        ("11:00", "Walk to the metro museum", 0),
+        ("16:00", "Taxi to Night Safari entrance", 1900),
+        ("20:30", "Return to hotel", 0),
+        ("22:00", "Hotel night: Gather House", 2557),
+    )
+    fixed = price_rides(text, ["Singapore,SG"])
+    assert fixed.count("| 176 |") == 3 and "1900" not in fixed
+    assert "| Walk to the metro museum | 0 |" in fixed
+
+
+def test_a_hotel_breakfast_needs_no_ride():
+    text = timed_day(1, ("09:00", "Morning leisure / hotel breakfast", 0), ("22:00", "Hotel night: Inn", 9))
+    assert "transport" not in price_rides(text, ["Dubai,AE"])
+
+
+def test_the_plan_check_cannot_multiply_a_price():
+    text = timed_day(5, ("10:30", "Visit Dubai Frame", 1500))
+    row = next(i for i, line in enumerate(text.splitlines()) if "Frame" in line)
+    assert apply_corrections(text, f"{row} | 10:30 | Visit Dubai Frame | 7000")[1] == []
+    assert len(apply_corrections(text, f"{row} | 10:30 | Visit Dubai Frame | 3000")[1]) == 1

@@ -87,20 +87,22 @@ def landing(departure: int, shift: int, twelve_hour: bool = False) -> str:
     return clock(departure + shift, twelve_hour) + days.get(day, f" {day} days later")
 
 
-def outbound_rule(shift: int) -> str:
-    """Tell the model when to fly, so that it plans a first day that works."""
-    # Leave and land between 07:00 and 22:00 if possible.
-    departure = min(max(7 * 60, 7 * 60 - shift), 22 * 60, 22 * 60 - shift)
-    if departure < 5 * 60:
-        departure = 20 * 60
+def outbound_rule(shift: int, departure: int | None = None) -> str:
+    """Tell the model when to fly, so that it plans a first day that works.
+    A real flight comes with its departure time."""
+    unless = "" if departure is not None else " unless the user asks for another time,"
+    if departure is None:
+        # Leave and land between 07:00 and 22:00 if possible.
+        departure = min(max(7 * 60, 7 * 60 - shift), 22 * 60, 22 * 60 - shift)
+        if departure < 5 * 60:
+            departure = 20 * 60
     lands = departure + shift
     if lands >= DAY:
         first_day = "Day 1 has only this flight and no hotel night. Day 2 starts"
     else:
         first_day = "The first row after the flight on Day 1 is"
     return (
-        f"The outbound flight leaves at {clock(departure)}, unless the user asks for "
-        f"another time, and lands at {landing(departure, shift)}, local time. "
+        f"The outbound flight leaves at {clock(departure)},{unless} and lands at {landing(departure, shift)}, local time. "
         f"{first_day} at {clock(lands + AIRPORT)} or later."
     )
 
@@ -214,9 +216,10 @@ def fix_return_city(itinerary: str) -> str:
         return itinerary
     origin = route[1]
     # Leave it if they are the same, or the day already travels there.
-    before = home[: route.start()]
+    rows = home[: route.start()].splitlines()
+    before = "\n".join(row for row in rows if row.startswith("|"))  # not the heading
     if city.lower() in origin.lower() or re.search(
-        rf"(?i)\bto {re.escape(origin)}\b", before
+        rf"(?i)(?:\bto|→|->)\s*{re.escape(origin)}\b", before
     ):
         return itinerary
     before_origin, _, after_origin = route[0].rpartition(origin)
