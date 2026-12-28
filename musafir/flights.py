@@ -87,15 +87,29 @@ def landing(departure: int, shift: int, twelve_hour: bool = False) -> str:
     return clock(departure + shift, twelve_hour) + days.get(day, f" {day} days later")
 
 
+def usual_departure(shift: int) -> int:
+    """Leave and land between 07:00 and 22:00 if possible."""
+    departure = min(max(7 * 60, 7 * 60 - shift), 22 * 60, 22 * 60 - shift)
+    return departure if departure >= 5 * 60 else 20 * 60
+
+
+def lands_much_earlier(shift: int, departure: int, guess: int | None) -> bool:
+    """Whether a draft written for the guessed flight has too little to do after
+    the real landing. A later landing only needs rows taken out."""
+    if guess is None:
+        return True
+    lands, expected = departure + shift, usual_departure(guess) + guess
+    return lands // DAY < expected // DAY or (
+        lands % DAY < 16 * 60 and lands < expected - 4 * 60
+    )
+
+
 def outbound_rule(shift: int, departure: int | None = None) -> str:
     """Tell the model when to fly, so that it plans a first day that works.
     A real flight comes with its departure time."""
     unless = "" if departure is not None else " unless the user asks for another time,"
     if departure is None:
-        # Leave and land between 07:00 and 22:00 if possible.
-        departure = min(max(7 * 60, 7 * 60 - shift), 22 * 60, 22 * 60 - shift)
-        if departure < 5 * 60:
-            departure = 20 * 60
+        departure = usual_departure(shift)
     lands = departure + shift
     if lands >= DAY:
         first_day = "Day 1 has only this flight and no hotel night. Day 2 starts"

@@ -6,6 +6,9 @@
 
 The hotel search starts alongside trip_agent.
 
+Live prices can take longer than the itinerary. Then show_draft shows the plan
+with estimates, and live_results puts the real flights and hotels into it.
+
 Each LLM agent is preceded by a small function that writes its prompt, and
 the function's return value becomes the agent's user message.
 """
@@ -54,6 +57,7 @@ from .flights import (
     fix_return_city,
     flight_minutes,
     landing,
+    lands_much_earlier,
     leg_minutes,
     outbound_rule,
     read_time,
@@ -102,6 +106,33 @@ def llm_agent(
         ),
         retry_config=RETRY if patient else None,
     )
+
+
+# ---------- Live searches that the draft does not wait for ----------
+
+SOON = 0.5  # seconds. A repeated search is answered from memory well within it.
+# By kind and conversation, until live_results picks them up.
+# shortcut: a plan that fails in between leaves its small result here.
+searching = {}
+
+
+async def soon(ctx: Context, kind: str, search):
+    """The result of a live search, or None and state["<kind>_loading"] set if
+    it needs longer."""
+
+    async def safely():
+        try:
+            return await search
+        except Exception as error:  # the estimates still make a plan
+            logger.warning("Live %s failed: %s", kind, type(error).__name__)
+
+    task = asyncio.create_task(safely())
+    done, _ = await asyncio.wait({task}, timeout=SOON)
+    if not done:
+        searching[kind, ctx.session.id] = task
+        ctx.state[f"{kind}_loading"] = True
+        return None
+    return task.result()
 
 
 # ---------- A head start on the hotel search ----------
@@ -157,7 +188,9 @@ Today is {date.today()}. Reply with ONLY this JSON object:
                   comma separated, e.g. HND,NRT>"}},
   "currency": "<ISO code of the currency the user mentions, otherwise of the
                departure country>",
-  "adults": <number of travellers, 1 if not said>}}
+  "adults": <number of travellers, 1 if not said>,
+  "flight_hours": <usual hours in total from from_city to city by air, with a
+                  stop if there is no direct flight, or 0 if unknown>}}
 """
 
 
@@ -227,6 +260,9 @@ def read_trip(ctx: Context, node_input: str, user_message: str) -> str:
     # Set again by the flight and hotel steps, so nothing old is left over.
     ctx.state["live_flight"] = None
     ctx.state["live_hotels"] = []
+    ctx.state["flights_loading"] = ctx.state["hotels_loading"] = False
+    hours = trip.get("flight_hours")
+    ctx.state["flight_hours"] = hours if isinstance(hours, (int, float)) and 0 < hours < 48 else 0
 
     # The first city in each country is the one flown to.
     arrivals = [
@@ -320,6 +356,7 @@ async def flights(
     adults: int,
     start_date: str,
     days: int,
+    flight_hours: float,
 ) -> None:
     """Real flights from Google Flights, or the model's estimate without them."""
     if live.enabled() and home and arrivals and currency:
@@ -329,7 +366,20 @@ async def flights(
         codes = [airports.get(name.lower()) for name in (home, first, last)]
         if all(codes):
             start, end, assumed = live.trip_dates(start_date, days)
-            found = await live.flights(*codes, start, end, currency, adults)
+            found = searching.pop(("flights", ctx.session.id), None)
+            if found:  # the draft has been shown, so now wait for it
+                ctx.state["flights_loading"] = False
+                found = await found
+            else:
+                found = await soon(
+                    ctx, "flights", live.flights(*codes, start, end, currency, adults)
+                )
+                if ctx.state["flights_loading"]:
+                    hours = as_hours(round(flight_hours * 60))
+                    ctx.state["flight_results"] = "*Looking up live fares and times...*" + (
+                        f"\n\n{home} to {first}: about {hours}" if hours else ""
+                    )
+                    return
             if found:
                 ctx.state["live_flight"] = found | {"return_from": last}
                 ctx.state["flight_results"] = live.flight_section(
@@ -463,7 +513,17 @@ async def hotels(
         start, end, _ = live.trip_dates(start_date, days)
         luxury = bool(re.search(r"(?i)luxur|5.star|five.star", trip_request))
         names = [name_of(city) for city in cities]
-        found = await live.hotels(names, start, end, currency, adults, luxury)
+        found = searching.pop(("hotels", ctx.session.id), None)
+        if found:  # the draft has been shown, so now wait for it
+            ctx.state["hotels_loading"] = False
+            found = await found
+        else:
+            found = await soon(
+                ctx, "hotels", live.hotels(names, start, end, currency, adults, luxury)
+            )
+            if ctx.state["hotels_loading"]:
+                ctx.state["hotel_results"] = "*Looking up live hotel rates...*"
+                return
         if found:
             ctx.state["live_hotels"] = found
             ctx.state["hotel_results"] = live.hotel_section(found, currency, start, end)
@@ -523,6 +583,8 @@ def itinerary_prompt(
     connecting: dict,
     live_flight: dict | None,
     currency: str,
+    flights_loading: bool,
+    hotels_loading: bool,
 ) -> str:
     length = (
         f"\nThe trip is exactly {days} days: write Day 1 to Day {days}, "
@@ -544,7 +606,8 @@ def itinerary_prompt(
         landings = f"""
 - {outbound_rule(out)}"""
         if back is not None:
-            landings += f"""
+            landings += """
+- The flight home leaves at 21:00 on the last day.""" if flights_loading else f"""
 - By the local clocks, a return flight leaving at 15:00 lands at
   {landing(15 * 60, back)}. Other departure times shift by the same amount."""
         landings += "\n- The app deletes activities planned before a landing."
@@ -554,6 +617,11 @@ def itinerary_prompt(
         if cities
         else ""
     )
+    if hotels_loading:
+        stays += (
+            '\nThe hotels are not known yet. Name none, write "Hotel night: your hotel", '
+            "and use the usual price of a cheap but well-rated room, unless the user wants luxury."
+        )
     for origin, destination in zip(arrivals, arrivals[1:]):
         shift = connecting.get(name_of(destination).lower())
         lands = "" if shift is None else f" Leaving at 07:00 it lands at {landing(7 * 60, shift)}, local time."
@@ -743,21 +811,15 @@ async def reviewed(ctx: Context, itinerary: str, trip_request: str, adults: int)
     return itinerary
 
 
-async def check_itinerary(
-    ctx: Context,
-    itinerary: str,
-    landing_shifts: list | None,
-    days: int,
-    connecting: dict,
-    cities: list,
-    home: str,
-    live_flight: dict | None,
-    live_hotels: list,
-    trip_request: str,
-    airports: dict,
-    adults: int,
-    domestic: bool,
-) -> None:
+async def corrected(ctx: Context, review: bool) -> str:
+    """The itinerary with the flights, hotels, rides and totals put right."""
+    itinerary, trip_request, home, cities, days, adults, landing_shifts, live_flight = (
+        ctx.state[name]
+        for name in (
+            "itinerary", "trip_request", "home", "cities", "days", "adults",
+            "landing_shifts", "live_flight",
+        )
+    )
     unpaid = bool(unpaid_pass(itinerary))
     origin = name_of(cities[-1]) if cities else ""
     itinerary = ensure_return(itinerary, origin, home)
@@ -766,12 +828,13 @@ async def check_itinerary(
         itinerary = live.apply_flights(
             itinerary, live_flight, live_flight["return_from"], home
         )
-    itinerary = live.apply_hotels(itinerary, live_hotels)
-    itinerary = add_landings(itinerary, landing_shifts, connecting)
+    itinerary = live.apply_hotels(itinerary, ctx.state["live_hotels"])
+    itinerary = add_landings(itinerary, landing_shifts, ctx.state["connecting"])
     if live_flight:
         used = live_flight["out"]["to"], live_flight["back"]["from"]
     else:
         first = name_of(cities[0]) if cities else ""
+        airports = ctx.state["airports"]
         used = tuple(airports.get(c.lower(), "").split(",")[0] for c in (first, origin))
     taxi = bool(re.search(r"(?i)\b(?:taxi|cab|private car|chauffeur)", trip_request))
     itinerary = airport_rides(
@@ -781,16 +844,51 @@ async def check_itinerary(
         used,
         adults,
         taxi=taxi,
-        early=120 if domestic else 180,
+        early=120 if ctx.state["domestic"] else 180,
     )
     itinerary = fix_places(itinerary)
-    itinerary = await reviewed(ctx, itinerary, trip_request, adults)
+    if review:
+        itinerary = await reviewed(ctx, itinerary, trip_request, adults)
     itinerary = price_rides(itinerary, cities, adults, taxi)
     written = len(split_days(itinerary)) - 1
     itinerary = label_free(with_totals(itinerary, unpaid))
     if 0 < written < days:
         itinerary += f"\n\n*This plan covers only {written} of your {days} days.*"
-    ctx.state["itinerary"] = itinerary
+    return itinerary
+
+
+async def show_draft(ctx: Context, flights_loading: bool, hotels_loading: bool) -> None:
+    """Show the plan with estimates while the live searches are still running."""
+    if not (flights_loading or hotels_loading):
+        return
+    waiting = " and ".join(["flight"] * flights_loading + ["hotel"] * hotels_loading)
+    ctx.state["draft"] = (
+        f"**First version: the {waiting} prices and the total are estimates.** Live "
+        "prices are still loading, and times can change with them.\n\n"
+        + await corrected(ctx, review=False)
+    )
+
+
+async def live_results(ctx: Context, flights_loading: bool, hotels_loading: bool) -> None:
+    """Wait for the live searches, or get the model's estimates if they failed."""
+    guess = (ctx.state["landing_shifts"] or [None])[0]
+    steps = [flights] * flights_loading + [hotels] * hotels_loading
+    await asyncio.gather(*(ctx.run_node(node(step, rerun_on_resume=True)) for step in steps))
+    if hotels_loading:
+        await ctx.run_node(tidy_hotels)
+    if not flights_loading:
+        return
+    await ctx.run_node(flight_times)
+    found = ctx.state["live_flight"]
+    if found and lands_much_earlier(found["out"]["shift"], read_time(found["out"]["time"]), guess):
+        # Rare: the draft has no plans for those hours, so write it again.
+        prompt = await ctx.run_node(itinerary_prompt)
+        await ctx.run_node(itinerary_agent, node_input=prompt)
+        await ctx.run_node(node(complete_itinerary, rerun_on_resume=True))
+
+
+async def check_itinerary(ctx: Context) -> None:
+    ctx.state["itinerary"] = await corrected(ctx, review=True)
 
 
 # ---------- Final answer ----------
@@ -912,6 +1010,6 @@ root_agent = Workflow(
         (read_trip, hotel_inputs, node(hotels, rerun_on_resume=True), tidy_hotels, research),
         (read_trip, weather_agent, research),
         (research, itinerary_prompt, itinerary_agent),
-        (itinerary_agent, node(complete_itinerary, rerun_on_resume=True), node(check_itinerary, rerun_on_resume=True), summary_prompt, final_agent, assemble_plan),
+        (itinerary_agent, node(complete_itinerary, rerun_on_resume=True), node(show_draft, rerun_on_resume=True), node(live_results, rerun_on_resume=True), node(check_itinerary, rerun_on_resume=True), summary_prompt, final_agent, assemble_plan),
     ],
 )

@@ -26,6 +26,7 @@ from sqlalchemy import text as sql
 from sqlalchemy.engine import make_url
 
 from musafir.agent import root_agent
+from musafir.llm import OutOfRequests
 from musafir.tools import tavily
 
 logger = logging.getLogger("musafir")
@@ -180,7 +181,11 @@ async def build_plan(sessions, message: str, thread_id: str, new: bool, on_secti
                 name == "itinerary" and event.node_info.name == "check_itinerary"
             ):
                 on_section(name, text)
+            elif name == "draft":  # estimates, until the live prices are in
+                timings.append(f"draft {time.perf_counter() - start:.1f}s")
+                on_section("itinerary", text)
 
+    state.pop("draft", None)
     timings.append(f"shown {time.perf_counter() - start:.1f}s")
 
     async def save():
@@ -263,13 +268,18 @@ async def travel_planner(request: Request, body: TravelRequest):
             lines.put_nowait({"success": True, **result})
         except Exception as error:
             logger.exception("Could not build the plan")
-            lines.put_nowait(
-                {
-                    "success": False,
-                    "error": "Sorry, the plan could not be created "
-                    f"({type(error).__name__}). The terminal shows the details.",
-                }
+            text = (
+                "Sorry, the plan could not be created "
+                f"({type(error).__name__}). The terminal shows the details."
             )
+            while error:  # ADK wraps the errors of nested steps
+                if isinstance(error, OutOfRequests):
+                    text = (
+                        "Today's free AI requests are used up. They come back "
+                        "slowly, so please try again in a few hours."
+                    )
+                error = getattr(error, "error", None)
+            lines.put_nowait({"success": False, "error": text})
 
     task = asyncio.create_task(plan())
     planning.add(task)

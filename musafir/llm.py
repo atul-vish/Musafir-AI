@@ -31,6 +31,10 @@ def asked_wait(error: str) -> float | None:
     return int(match[1] or 0) * 60 + seconds
 
 
+class OutOfRequests(Exception):
+    """No model can answer for a long while, so there is no point in retrying."""
+
+
 class ContinuingLlm(LiteLlm):
     """Asks the model to carry on when its answer hits the output limit."""
 
@@ -55,6 +59,12 @@ class ContinuingLlm(LiteLlm):
                 return response
             except RateLimitError as error:
                 wait = asked_wait(str(error))
+                if self._patient and ("per day" in str(error) or (wait or 0) > MAX_WAIT):
+                    if (llm_request.model or self.model) == MAIN_MODEL:
+                        raise OutOfRequests(str(error)) from error
+                    print("The fast model's limit is used up, so the main model answers")
+                    llm_request.model = MAIN_MODEL  # it has its own limit
+                    continue
                 if not self._patient or wait is None or wait > MAX_WAIT or tries == 5:
                     raise
                 print(f"Groq's per-minute limit reached, waiting {wait + 0.5:.1f}s")

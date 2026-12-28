@@ -24,6 +24,7 @@ from sqlalchemy.pool import StaticPool
 import app
 from app import run_travel_agent, saving, warm_up
 from musafir import live, tools
+from musafir import agent as agents
 from musafir.agent import root_agent, travel_days
 from musafir.budget import check_budget, read_budget, remove_claims
 from musafir.checks import (
@@ -46,11 +47,12 @@ from musafir.flights import (
     fix_return_city,
     flight_minutes,
     landing,
+    lands_much_earlier,
     leg_minutes,
     outbound_rule,
     split_row,
 )
-from musafir.llm import INCOMPLETE, NOT_GENERATED, asked_wait
+from musafir.llm import FAST_MODEL, INCOMPLETE, MAIN_MODEL, NOT_GENERATED, asked_wait
 from musafir.review import apply_corrections, numbered
 from musafir.rides import airport_rides, price_rides
 from musafir.weather import format_weather
@@ -1377,3 +1379,149 @@ def test_the_plan_check_cannot_multiply_a_price():
     row = next(i for i, line in enumerate(text.splitlines()) if "Frame" in line)
     assert apply_corrections(text, f"{row} | 10:30 | Visit Dubai Frame | 7000")[1] == []
     assert len(apply_corrections(text, f"{row} | 10:30 | Visit Dubai Frame | 3000")[1]) == 1
+
+
+@pytest.fixture
+def slow(serpapi, replies, monkeypatch):
+    """Live searches that take longer than the itinerary."""
+    fast = live.search
+
+    async def search(**params):
+        await asyncio.sleep(0.3)
+        return await fast(**params)
+
+    monkeypatch.setattr(live, "search", search)
+    monkeypatch.setattr(agents, "SOON", 0)
+    replies["JSON"][0] = replies["JSON"][0].replace('"days"', '"flight_hours": 9, "days"')
+    return replies
+
+
+def shown(message, sessions=None):
+    """What the page gets, in order, and the result."""
+    sections = []
+
+    async def run():
+        service = sessions or InMemorySessionService()
+        result = await run_travel_agent(service, message, None, lambda *s: sections.append(s))
+        await asyncio.gather(*saving)
+        saved = await service.get_session(app_name="musafir", user_id="web", session_id=result["thread_id"])
+        return result, saved.state
+
+    return sections, *asyncio.run(run())
+
+
+def test_the_plan_is_shown_before_the_live_prices_arrive(slow):
+    sections, result, saved = shown("3 day Japan trip from Delhi")
+    plans = [text for name, text in sections if name == "itinerary"]
+    assert len(plans) == 2
+    draft, final = plans
+    assert "flight and hotel prices and the total are estimates" in draft
+    assert "Museum" in draft and "71000" not in draft and "Trip total" in draft
+    names = [name for name, _ in sections]
+    assert names.index("itinerary") < max(i for i, n in enumerate(names) if n == "flight_results")
+    # The same final plan as when the searches are fast.
+    assert "20:10 | Flight: Delhi to Tokyo, lands at 07:45 the next day local time | 71000" in final
+    assert "Museum" not in final and "Hotel night: Inn Tokyo | 5200" in final
+    assert "First version" not in result["answer"] and "Looking up" not in result["answer"]
+    assert saved["itinerary"] == result["itinerary"] == final and "draft" not in saved
+    prompt = next(p for p in slow["prompts"] if "Create ONLY a day-by-day" in p)
+    assert "leaves at 21:00 on the last day" in prompt and "your hotel" in prompt
+    assert "lands at" in prompt  # from the usual flight time
+    assert sum("Create ONLY a day-by-day" in p for p in slow["prompts"]) == 1
+    assert not agents.searching
+
+
+def test_the_estimates_stay_when_a_slow_search_fails(slow, monkeypatch):
+    async def search(**params):
+        await asyncio.sleep(0.2)
+        raise RuntimeError
+
+    monkeypatch.setattr(live, "search", search)
+    sections, result, _ = shown("3 day Japan trip from Delhi")
+    assert sum(name == "itinerary" for name, _ in sections) == 2
+    assert "FLIGHTS" in result["answer"] and "HOTELS" in result["answer"]
+    assert "flight details are AI estimates" in result["answer"]
+    assert "First version" not in result["answer"] and "Looking up" not in result["answer"]
+
+
+def test_a_draft_that_expected_a_much_later_landing_is_written_again(slow):
+    slow["JSON"][0] = slow["JSON"][0].replace('"flight_hours": 9', '"flight_hours": 40')
+    slow["day-by-day"].append(slow["day-by-day"][0].replace("Temple", "Palace"))
+    _, result, _ = shown("3 day Japan trip from Delhi")
+    assert "Palace" in result["itinerary"] and "Temple" not in result["itinerary"]
+    prompts = [p for p in slow["prompts"] if "Create ONLY a day-by-day" in p]
+    assert len(prompts) == 2 and "These are real flights" in prompts[1]
+    assert "your hotel" not in prompts[1]
+
+
+def test_only_a_much_earlier_landing_needs_a_new_draft():
+    # The guess of 14 h 30 min (local clocks) lands at 21:30 on Day 1.
+    assert not lands_much_earlier(14 * 60 + 25, 22 * 60 + 45, 14 * 60 + 30)  # the next day
+    assert not lands_much_earlier(12 * 60, 8 * 60, 14 * 60 + 30)  # 20:00, an evening
+    assert lands_much_earlier(5 * 60, 6 * 60, 14 * 60 + 30)  # 11:00, most of a day
+    assert lands_much_earlier(5 * 60, 6 * 60, None)
+
+
+# What Groq really answered.
+DAILY = (
+    "Rate limit reached for model `openai/gpt-oss-20b` on requests per day (RPD): "
+    "Limit 100, Used 100, Requested 1. Please try again in 14m24s."
+)
+
+
+@pytest.fixture
+def used_up(replies, monkeypatch):
+    """Models in this set have no requests left today. Nothing may wait for them."""
+    models, calls, answer = set(), [], LiteLLMClient.acompletion
+
+    async def acompletion(self, model, messages, tools, **kwargs):
+        calls.append(model)
+        if model in models:
+            raise litellm.RateLimitError(DAILY, "groq", model)
+        return await answer(self, model, messages, tools, **kwargs)
+
+    real_sleep = asyncio.sleep
+
+    async def sleep(seconds, *args):
+        assert seconds < 1, "waited for a daily limit"
+        await real_sleep(seconds, *args)
+
+    monkeypatch.setattr(LiteLLMClient, "acompletion", acompletion)
+    monkeypatch.setattr("asyncio.sleep", sleep)
+    return models, calls
+
+
+def test_the_main_model_answers_when_the_fast_one_is_used_up(used_up):
+    models, calls = used_up
+    models.add(FAST_MODEL)
+    assert "SUMMARY" in plan("3 days in Dubai")["answer"]
+    assert calls[:2] == [FAST_MODEL, MAIN_MODEL]
+
+
+def test_the_page_says_so_when_both_models_are_used_up(used_up, monkeypatch):
+    models, calls = used_up
+    models.update({FAST_MODEL, MAIN_MODEL})
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@127.0.0.1:1/x")
+    monkeypatch.setattr(app, "warm_up", lambda sessions: asyncio.sleep(0))
+    with TestClient(app.app) as client:
+        real, app.app.state.sessions = app.app.state.sessions, InMemorySessionService()
+        response = client.post("/api/travel", json={"message": "3 days in Dubai"})
+        app.app.state.sessions = real
+    last = json.loads(response.text.splitlines()[-1])
+    assert not last["success"] and "Today's free AI requests are used up" in last["error"]
+    assert calls == [FAST_MODEL, MAIN_MODEL]  # no retries
+
+
+def test_the_page_says_so_when_a_nested_step_runs_out(used_up, replies, monkeypatch):
+    async def fails(*args):
+        from google.adk.workflow._errors import DynamicNodeFailError
+
+        inner = DynamicNodeFailError(message="x", error=app.OutOfRequests("x"), error_node_path="a")
+        raise DynamicNodeFailError(message="x", error=inner, error_node_path="b")
+
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@127.0.0.1:1/x")
+    monkeypatch.setattr(app, "warm_up", lambda sessions: asyncio.sleep(0))
+    monkeypatch.setattr(app, "run_travel_agent", fails)
+    with TestClient(app.app) as client:
+        response = client.post("/api/travel", json={"message": "3 days in Dubai"})
+    assert "Today's free AI requests are used up" in response.text
