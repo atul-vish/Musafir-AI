@@ -6,6 +6,7 @@
 
 import asyncio
 import json
+import re
 import os
 
 os.environ.setdefault("GROQ_API_KEY", "test")
@@ -28,6 +29,7 @@ from musafir import agent as agents
 from musafir.agent import root_agent, travel_days
 from musafir.budget import check_budget, read_budget, remove_claims
 from musafir.checks import (
+    drop_pass_advice,
     add_fares,
     drop_defunct_airlines,
     drop_repeated_hotels,
@@ -53,6 +55,7 @@ from musafir.flights import (
     split_row,
 )
 from musafir.llm import FAST_MODEL, INCOMPLETE, MAIN_MODEL, NOT_GENERATED, asked_wait
+from musafir.moves import join_cities
 from musafir.review import apply_corrections, numbered
 from musafir.rides import airport_rides, price_rides
 from musafir.weather import format_weather
@@ -1525,3 +1528,102 @@ def test_the_page_says_so_when_a_nested_step_runs_out(used_up, replies, monkeypa
     with TestClient(app.app) as client:
         response = client.post("/api/travel", json={"message": "3 days in Dubai"})
     assert "Today's free AI requests are used up" in response.text
+
+
+JAPAN = ["Tokyo,JP", "Osaka,JP", "Kyoto,JP"]
+
+
+def city_day(number, title, *rows):
+    return timed_day(number, *rows).replace(timed_day(number).split("\n")[0], f"**Day {number} – {title}**")
+
+
+def three_cities():
+    """The moves of a real plan: Day 5 sleeps in the wrong city, and Day 6 starts there."""
+    night = ("22:30", "Hotel night: your hotel", 3000)
+    return (
+        city_day(1, "Tokyo – Highlights", ("07:00", "OUTBOUND FLIGHT: Delhi to Tokyo", 9), night)
+        + city_day(2, "Tokyo → Osaka – Arrival", ("09:30", "Shinkansen Tokyo → Osaka", 7980), night)
+        + city_day(
+            3, "Osaka → Kyoto – Day Trip",
+            ("08:30", "Train Osaka → Kyoto", 1710), ("16:00", "Return train Kyoto → Osaka", 1710),
+            ("18:30", "Dinner in Osaka", 1500), night,
+        )
+        + city_day(
+            4, "Kyoto – Exploration", ("08:30", "Breakfast at hotel", 0),
+            ("09:30", "Metro to Arashiyama", 200), ("18:00", "Dinner in Gion", 1500), night,
+        )
+        + city_day(5, "Kyoto – Departure", ("08:30", "Breakfast at hotel", 0),
+                   ("21:00", "RETURN FLIGHT: Kyoto to Delhi", 0))
+    )
+
+
+def test_a_day_sleeps_where_its_rides_end():
+    fixed = join_cities(three_cities(), JAPAN, "Kyoto")
+    assert "Day 3 – Osaka – Day trip to Kyoto" in fixed
+    assert "| 09:00 | Train Osaka → Kyoto | 0 |\n| 09:30 | Metro to Arashiyama" in fixed
+    assert join_cities(fixed, JAPAN, "Kyoto") == fixed
+    hotels = [{"name": f"Inn {c}", "city": c, "rate": 100} for c in ("Tokyo", "Osaka", "Kyoto")]
+    nights = re.findall(r"Hotel night: Inn (\w+)", live.apply_hotels(fixed, hotels))
+    assert nights == ["Tokyo", "Osaka", "Osaka", "Kyoto"]
+
+
+def test_the_last_night_is_near_the_airport_of_the_flight_home():
+    fixed = join_cities(three_cities(), JAPAN, "Tokyo")
+    day_4 = fixed[fixed.index("Day 4") : fixed.index("Day 5")]
+    assert day_4.startswith("Day 4 – Kyoto → Tokyo")
+    assert "| 17:00 | Train Kyoto → Tokyo | 0 |" in day_4 and "Gion" not in day_4
+    assert day_4.count("Hotel night") == 1
+    assert "Day 5 – Tokyo – Departure" in fixed
+
+
+@pytest.mark.parametrize("cities", [["Tokyo,JP"], []])
+def test_a_trip_to_one_city_keeps_its_plan(cities):
+    assert join_cities(three_cities(), cities, "Tokyo") == three_cities()
+
+
+def test_a_flight_between_countries_is_not_made_a_train():
+    text = city_day(1, "Dubai – Arrival", ("22:00", "Hotel night: A", 1)) + city_day(
+        2, "Tokyo – Sights", ("10:00", "Temple", 1), ("22:00", "Hotel night: B", 1)
+    )
+    assert join_cities(text, ["Dubai,AE", "Tokyo,JP"], "Tokyo") == text
+
+
+@pytest.mark.parametrize(
+    "airports, city",
+    [({"tokyo": "NRT", "osaka": "KIX", "kyoto": "KIX"}, "Kyoto"),
+     ({"tokyo": "NRT", "osaka": "KIX"}, "Osaka"), ({"tokyo": "NRT"}, "Tokyo"), ({}, "Kyoto")],
+)
+def test_the_flight_home_leaves_from_the_last_city_with_an_airport(airports, city):
+    assert agents.flies_from(JAPAN, airports) == city
+
+
+def test_the_search_flies_home_from_osaka_after_tokyo_osaka_and_kyoto(serpapi, replies):
+    replies["JSON"][:] = [
+        '{"request": "5 day Japan trip", "city": "Tokyo,JP", "days": 5, "from_city": "Delhi,IN", '
+        '"cities": ["Tokyo,JP", "Osaka,JP", "Kyoto,JP"], "start_date": "2027-03-01", '
+        '"currency": "INR", "airports": {"Delhi": "DEL", "Tokyo": "HND,NRT", "Osaka": "KIX"}}'
+    ]
+    replies["day-by-day"][:] = [three_cities()]
+    itinerary = plan("5 day Japan trip from Delhi")["itinerary"]
+    legs = next(s["multi_city_json"] for s in serpapi if "multi_city_json" in s)
+    assert json.loads(legs)[1]["departure_id"] == "KIX"
+    assert "Flight: Osaka to Delhi" in itinerary and "Train Kyoto → Osaka" in itinerary
+
+
+def test_a_long_ride_to_the_airport_starts_earlier():
+    text = timed_day(1, ("08:00", "Breakfast at hotel", 0), ("18:00", "Flight: Tokyo to Delhi", 0))
+    near = airport_rides(text, "Delhi", None, ("HND", "HND"))
+    far = airport_rides(text, "Delhi", None, ("HND", "HND"), ride=120)
+    assert "| 14:15 | Keikyu train or monorail to the airport (HND) |" in near
+    assert "| 13:00 | Train or bus to the airport (HND) |" in far
+
+
+def test_no_advice_to_buy_a_pass():
+    summary = (
+        "**Trip Summary**\nSee Tokyo. Buy a JR Pass. Then fly home.\n\n"
+        "- Purchase a 7-day Japan Rail Pass online.\n- Pack a jacket for the mountain pass."
+    )
+    assert drop_pass_advice(summary) == (
+        "**Trip Summary**\nSee Tokyo. Then fly home.\n\n- Pack a jacket for the mountain pass."
+    )
+

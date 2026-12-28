@@ -37,6 +37,7 @@ from . import live, tools
 from .budget import check_budget, read_budget, remove_claims
 from .checks import (
     add_fares,
+    drop_pass_advice,
     drop_defunct_airlines,
     drop_repeated_hotels,
     fare_rides,
@@ -63,6 +64,7 @@ from .flights import (
     read_time,
 )
 from .llm import FAST_MODEL, MAIN_MODEL, ContinuingLlm
+from .moves import join_cities
 from .review import apply_corrections, review_prompt
 from .rides import airport_rides, price_rides
 from .weather import format_weather
@@ -183,9 +185,12 @@ Today is {date.today()}. Reply with ONLY this JSON object:
   "to_zone": "<IANA time zone of city, e.g. Asia/Tokyo>",
   "start_date": "<first day as YYYY-MM-DD, estimated if only a month or season
                  is given, or an empty string if nothing is given>",
-  "airports": {{"<from_city and each city that has an international airport,
-                  without the country code>": "<its main IATA airport codes,
-                  comma separated, e.g. HND,NRT>"}},
+  "airports": {{"<from_city and every one of the cities, without the country
+                  code>": "<its main international IATA airport codes, comma
+                  separated, e.g. HND,NRT for Tokyo. For a city without one the
+                  nearest one, e.g. KIX for Kyoto>"}},
+  "airport_ride": <minutes by public transport from the last of the cities to
+                  its airport above>,
   "currency": "<ISO code of the currency the user mentions, otherwise of the
                departure country>",
   "adults": <number of travellers, 1 if not said>,
@@ -253,6 +258,8 @@ def read_trip(ctx: Context, node_input: str, user_message: str) -> str:
         for name, code in (codes.items() if isinstance(codes, dict) else [])
         if re.fullmatch(r"[A-Z]{3}(, ?[A-Z]{3})*", str(code))
     }
+    ride = trip.get("airport_ride")
+    ctx.state["airport_ride"] = ride if isinstance(ride, int) and 0 < ride <= 300 else 0
     currency = str(trip.get("currency") or "")
     ctx.state["currency"] = currency if re.fullmatch(r"[A-Z]{3}", currency) else ""
     adults = trip.get("adults")
@@ -290,6 +297,17 @@ def name_of(city: str | None) -> str:
 
 def country(city: str) -> str:
     return city.rpartition(",")[2].strip().upper()
+
+
+def flies_from(cities: list, airports: dict) -> str:
+    """The last city with an airport, for the flight home."""
+    names = [name_of(city) for city in cities]
+    return next((n for n in reversed(names) if n.lower() in airports), names[-1] if names else "")
+
+
+def ride_home(cities: list, airports: dict, airport_ride: int) -> int:
+    """Minutes from the last city to the airport, or 0 to use the usual ones."""
+    return airport_ride if cities and flies_from(cities, airports) == name_of(cities[-1]) else 0
 
 
 # ---------- Flights ----------
@@ -357,12 +375,11 @@ async def flights(
     start_date: str,
     days: int,
     flight_hours: float,
+    airport_ride: int,
 ) -> None:
     """Real flights from Google Flights, or the model's estimate without them."""
     if live.enabled() and home and arrivals and currency:
-        first, last = name_of(arrivals[0]), name_of(cities[-1])
-        if last.lower() not in airports:  # fly home from where the trip landed
-            last = name_of(arrivals[-1])
+        first, last = name_of(arrivals[0]), flies_from(cities, airports)
         codes = [airports.get(name.lower()) for name in (home, first, last)]
         if all(codes):
             start, end, assumed = live.trip_dates(start_date, days)
@@ -372,7 +389,10 @@ async def flights(
                 found = await found
             else:
                 found = await soon(
-                    ctx, "flights", live.flights(*codes, start, end, currency, adults)
+                    ctx, "flights", live.flights(
+                        *codes, start, end, currency, adults,
+                        ride=ride_home(cities, airports, airport_ride),
+                    )
                 )
                 if ctx.state["flights_loading"]:
                     hours = as_hours(round(flight_hours * 60))
@@ -581,6 +601,7 @@ def itinerary_prompt(
     cities: list,
     arrivals: list,
     connecting: dict,
+    airports: dict,
     live_flight: dict | None,
     currency: str,
     flights_loading: bool,
@@ -617,6 +638,13 @@ def itinerary_prompt(
         if cities
         else ""
     )
+    if len(cities) > 1:
+        stays += (
+            f" The last night is in {flies_from(cities, airports)}, because the flight home "
+            "leaves from its airport. Write every move between cities as its own ride row, "
+            'under the heading "Day N – A → B – theme", and sleep in B. A day trip goes there '
+            "and back the same day, and its heading names only the city slept in."
+        )
     if hotels_loading:
         stays += (
             '\nThe hotels are not known yet. Name none, write "Hotel night: your hotel", '
@@ -662,9 +690,8 @@ Costs:
 - Every day with an overnight stay, so normally every day except the last,
   ends with exactly one row "Hotel night: <hotel name>" with that night's price.
   Check-in and check-out rows cost 0.
-- The flight home leaves from an international airport: in the city of the
-  last night if it has one, otherwise add the ride to the nearest one first.
-  Nothing is listed after the flight.
+- The flight home leaves from the airport of the city of the last night, or the
+  nearest one. Nothing is listed after the flight.
 - The return flight fare is charged once, on the outbound flight. The return
   flight row then costs 0.
 
@@ -716,7 +743,7 @@ fixer_agent = llm_agent(
 
 
 async def complete_itinerary(
-    ctx: Context, itinerary: str, trip_request: str, days: int, cities: list
+    ctx: Context, itinerary: str, trip_request: str, days: int, cities: list, airports: dict
 ) -> None:
     """Add the days and the train fares that the itinerary left out."""
     # A heading with no table is a missing day.
@@ -743,6 +770,7 @@ each cost and one "Hotel night: <hotel name>" row at the end of each day.
 """,
             )
             itinerary = insert_days(itinerary, extra, missing)
+        itinerary = join_cities(itinerary, cities, flies_from(cities, airports))
         if rides := fare_rides(itinerary, cities):
             currency = re.search(r"Cost\s*\(?\s*([A-Z]{3})", itinerary)
             currency = currency[1] if currency else "the trip's currency"
@@ -821,7 +849,8 @@ async def corrected(ctx: Context, review: bool) -> str:
         )
     )
     unpaid = bool(unpaid_pass(itinerary))
-    origin = name_of(cities[-1]) if cities else ""
+    airports = ctx.state["airports"]
+    origin = flies_from(cities, airports)
     itinerary = ensure_return(itinerary, origin, home)
     itinerary = fix_return_city(itinerary)
     if live_flight:
@@ -834,7 +863,6 @@ async def corrected(ctx: Context, review: bool) -> str:
         used = live_flight["out"]["to"], live_flight["back"]["from"]
     else:
         first = name_of(cities[0]) if cities else ""
-        airports = ctx.state["airports"]
         used = tuple(airports.get(c.lower(), "").split(",")[0] for c in (first, origin))
     taxi = bool(re.search(r"(?i)\b(?:taxi|cab|private car|chauffeur)", trip_request))
     itinerary = airport_rides(
@@ -845,6 +873,7 @@ async def corrected(ctx: Context, review: bool) -> str:
         adults,
         taxi=taxi,
         early=120 if ctx.state["domestic"] else 180,
+        ride=ride_home(cities, airports, ctx.state["airport_ride"]),
     )
     itinerary = fix_places(itinerary)
     if review:
@@ -919,7 +948,8 @@ Weather (for context only — do NOT repeat it):
 Strict rules: do not include flight info, hotel info, a budget table, a
 checklist, or the day-by-day itinerary — those are added separately by
 the app. Do not mention the budget or whether the trip fits it, because the
-app states that. Total output under 120 words.
+app states that. Do not recommend rail or travel passes, because the plan pays
+for single tickets. Total output under 120 words.
 """
 
 
@@ -944,6 +974,7 @@ def assemble_plan(
     live_hotels: list,
 ) -> str:
     """Join the finished sections as they are, so nothing is written twice."""
+    node_input = drop_pass_advice(node_input)
     # The rewritten request can drop the budget, so look at the message too.
     stated = user_message if read_budget(user_message) else trip_request
     budget, fits = check_budget(stated, itinerary)

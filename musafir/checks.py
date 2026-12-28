@@ -41,6 +41,24 @@ def unpaid_pass(itinerary: str) -> str | None:
     return rows[0] if rows and all(cost == 0 for cost in costs) else None
 
 
+TRAVEL_PASS = re.compile(
+    r"\b(?:JR|\w*rail|travel|transport|transit|metro|subway|train|bus|city|day|tourist)[\s-]*pass(?:es)?\b", re.I
+)
+
+
+def drop_pass_advice(summary: str) -> str:
+    """The plan prices single tickets, so nothing shows that a pass is cheaper."""
+    kept = []
+    for line in summary.split("\n"):
+        if TRAVEL_PASS.search(line):
+            if re.match(r"\s*(?:[-*•]|\d+[.)])\s", line):
+                continue
+            sentences = re.split(r"(?<=[.!?]) +", line)
+            line = " ".join(s for s in sentences if not TRAVEL_PASS.search(s))
+        kept.append(line)
+    return "\n".join(kept)
+
+
 def fare_rides(itinerary: str, cities: list) -> list[str]:
     """Rides between cities, or on a pass, to price one by one.
     None if a pass is bought, because then the rides are paid for."""

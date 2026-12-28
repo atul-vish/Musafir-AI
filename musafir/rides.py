@@ -95,10 +95,11 @@ def timed(line: str) -> int | None:
 
 def airport_rides(
     itinerary: str, home: str, shift: int | None, airports: tuple[str, str],
-    adults: int = 1, taxi: bool = False, early: int = 180,
+    adults: int = 1, taxi: bool = False, early: int = 180, ride: int = 0,
 ) -> str:
     """Write the rides from and to the airport: a real fare, and early enough.
-    Runs after add_landings. airports: where the trip lands and flies home from."""
+    Runs after add_landings. airports: where the trip lands and flies home from.
+    ride: minutes to the airport on the way home, if the last city is far from it."""
     rate = PER_USD.get(trip_currency(itinerary))
     if not rate or not home:
         return itinerary
@@ -112,8 +113,10 @@ def airport_rides(
     if not flights:
         return itinerary
 
-    def row(code: str, at: int, route: str) -> str:
-        train, fare, cab, _ = AIRPORTS.get(code, OTHER)
+    def row(code: str, at: int, route: str, minutes: int = 0) -> str:
+        train, fare, cab, usual = AIRPORTS.get(code, OTHER)
+        if minutes > usual * 1.5:  # from another city
+            train, fare, cab = "Train or bus", fare * minutes / usual, cab * minutes / usual
         name = f"the airport ({code})" if code else "the airport"
         if taxi or not FIRST_TRAIN <= at <= LAST_TRAIN:
             train, cost = "Taxi", cab * -(-adults // 4)
@@ -129,7 +132,7 @@ def airport_rides(
     if re.search(rf"(?i)\bto (?:new )?{city}\b", split_row(days[n][i])[1]):
         flights.pop()
         code, leaves = airports[1], timed(days[n][i])
-        leave = (leaves - early - minutes_to(code)) // 5 * 5
+        leave = (leaves - early - max(minutes_to(code), ride)) // 5 * 5
         before, flight = days[n][:i], days[n][i:]
         if leave < 0:  # already the evening before
             before = [line for line in before if timed(line) is None]
@@ -148,7 +151,7 @@ def airport_rides(
             kept.append(line)
         while kept and not kept[-1].strip():
             kept.pop()
-        days[n] = [*kept, row(code, leave, "to {}"), *flight]
+        days[n] = [*kept, row(code, leave, "to {}", ride), *flight]
 
     if flights and shift is not None:
         n, i = flights[0]

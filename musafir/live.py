@@ -71,27 +71,27 @@ def airports(codes: str) -> str:
     return ",".join(sorted(set(codes.replace("ITM", "KIX").split(","))))
 
 
-def value(option: dict, back: bool = False, fastest: int = 0) -> float:
+def value(option: dict, back: bool = False, fastest: int = 0, ride: int = 0) -> float:
     """The price, counted as 3% more for each hour it takes longer than the fastest,
     and 25% more if it lands before 6 or leaves too early: before 6, or on the way
     back before the first train gets there 3 hours ahead."""
     start = option["flights"][0].get("departure_airport") or {}
     end = option["flights"][-1].get("arrival_airport") or {}
     leaves, lands = (read_time(str(place.get("time"))[-5:]) or 0 for place in (start, end))
-    first = FIRST_TRAIN + minutes_to(start.get("id")) + 180 if back else 6 * 60
+    first = FIRST_TRAIN + max(minutes_to(start.get("id")), ride) + 180 if back else 6 * 60
     fine = leaves >= first and lands >= 6 * 60
     longer = max(0, (option.get("total_duration") or fastest) - fastest) / 60
     return option["price"] * (1 if fine else 1.25) * (1 + 0.03 * longer)
 
 
-def options(data: dict | None, back: bool = False) -> list:
+def options(data: dict | None, back: bool = False, ride: int = 0) -> list:
     """The priced flights of a response, the best value of Google's best first."""
     data = data or {}
     for group in ("best_flights", "other_flights"):
         found = [o for o in data.get(group, []) if o.get("price") and o.get("flights")]
         if found:
             fastest = min((o["total_duration"] for o in found if o.get("total_duration")), default=0)
-            return sorted(found, key=lambda o: value(o, back, fastest))
+            return sorted(found, key=lambda o: value(o, back, fastest, ride))
     return []
 
 
@@ -125,8 +125,10 @@ async def flights(
     end: date,
     currency: str,
     adults: int,
+    ride: int = 0,
 ) -> dict | None:
-    """The fare for the whole journey, with the flights there and back."""
+    """The fare for the whole journey, with the flights there and back.
+    ride: minutes to the airport on the way home, if that is a long way."""
     home, outbound_to, return_from = map(airports, (home, outbound_to, return_from))
     query = {"engine": "google_flights", "currency": currency, "adults": adults}
     if return_from == outbound_to:
@@ -149,7 +151,7 @@ async def flights(
     if not there or not there[0].get("departure_token"):
         return None
     # The way back, and the price of both, need the chosen flight's token.
-    back = options(await search(**query, departure_token=there[0]["departure_token"]), back=True)
+    back = options(await search(**query, departure_token=there[0]["departure_token"]), back=True, ride=ride)
     if not back:
         return None
     try:
@@ -292,7 +294,7 @@ def apply_hotels(itinerary: str, found: list) -> str:
                 continue
             named = plain(night[1])
             match = next(
-                (h for h in found if plain(h["name"]) in named or named in plain(h["name"])),
+                (h for h in here or found if plain(h["name"]) in named or named in plain(h["name"])),
                 here[0] if here else None,
             )
             if match:
