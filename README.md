@@ -162,6 +162,9 @@ then the complete plan.
 - The forecast covers the next few days, not future travel dates.
 - On trips to several countries, the app flies into the first city of each
   country. Flights within one country get no landing time.
+- Trips within one country go by train, bus or car if that takes up to 6 hours
+  each way, or up to 14 if you ask for it. Those times and fares are AI
+  estimates. A trip that is short in only one direction flies both ways.
 
 ## Project layout
 
@@ -173,6 +176,8 @@ then the complete plan.
 | `musafir/tools.py` | Hotel search and weather lookups |
 | `musafir/weather.py` | The weather section |
 | `musafir/flights.py` | Time differences and landing times |
+| `musafir/land.py` | Trains, buses and cars for short trips |
+| `musafir/moves.py` | Rides and hotel nights between cities |
 | `musafir/costs.py`, `musafir/budget.py` | Trip totals and the budget check |
 | `musafir/checks.py` | Missing days, train fares, repeated hotels, defunct airlines |
 | `musafir/llm.py` | Model settings, rate-limit waits, cut-off answers |

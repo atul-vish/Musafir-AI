@@ -55,6 +55,7 @@ from musafir.flights import (
     outbound_rule,
     split_row,
 )
+from musafir.land import asked_mode, choose_land
 from musafir.llm import FAST_MODEL, INCOMPLETE, MAIN_MODEL, NOT_GENERATED, asked_wait
 from musafir.moves import join_cities
 from musafir.review import apply_corrections, numbered
@@ -1694,4 +1695,116 @@ def test_a_domestic_trip_has_no_time_difference(serpapi, replies):
     ]
     state = plan("3 day Goa trip from Mumbai")
     assert "Time difference" not in state["answer"] and state["flight_hours"] == 2
+
+
+def way(hours=4.5, km=280, fare=800, mode="train"):
+    return {"mode": mode, "km": km, "hours": hours, "fare": fare}
+
+
+@pytest.fixture
+def jaipur(serpapi, replies):
+    """A short domestic trip that the model still plans with flights."""
+    trip = {
+        "request": "3 day Jaipur trip from Delhi", "city": "Jaipur,IN", "days": 3, "from_city": "Delhi,IN",
+        "start_date": "2027-03-01", "currency": "INR", "airports": {"Delhi": "DEL", "Jaipur": "JAI"},
+        "by_land": {"there": way(), "back": way()},
+    }
+    replies["JSON"][:] = [json.dumps(trip)]
+    night = ("22:00", "Hotel night: your hotel", 1)
+    replies["day-by-day"][:] = [
+        city_day(1, "Jaipur – Arrival", ("07:00", "OUTBOUND FLIGHT: Delhi to Jaipur", 5000),
+                 ("09:00", "Hawa Mahal", 200), ("10:00", "Check-in at hotel", 0), ("15:00", "City Palace", 700), night)
+        + city_day(2, "Jaipur – Forts", ("09:00", "Amber Fort", 500), night)
+        + city_day(3, "Jaipur – Departure", ("09:00", "Bapu Bazaar", 100), ("16:30", "Late tea", 90),
+                   ("18:00", "Train Jaipur to Delhi", 5), ("21:00", "RETURN FLIGHT: Jaipur to Delhi", 0))
+    ]
+    return trip
+
+
+def test_a_short_domestic_trip_goes_by_train(jaipur, serpapi, replies):
+    state = plan("3 day Jaipur trip from Delhi")
+    itinerary, answer = state["itinerary"], state["answer"]
+    assert "| 07:00 | Train: Delhi → Jaipur, arrives about 11:30 | 800 |" in itinerary
+    assert "| 17:00 | Train: Jaipur → Delhi, arrives about 21:30 | 800 |" in itinerary
+    assert "FLIGHT" not in itinerary.upper() and "airport" not in itinerary.lower()
+    assert "Hawa Mahal" not in itinerary and "Late tea" not in itinerary and "City Palace" in itinerary
+    assert "| 12:15 | Check-in at hotel" in itinerary and "from the station to the hotel" in itinerary
+    assert itinerary.count("Hotel night: Inn Jaipur") == 2
+    assert not [s for s in serpapi if s["engine"] == "google_flights"]
+    assert "**By train**" in answer and "Travel Information" in answer and "AI estimates" in answer
+    assert "Google Flights" not in answer
+    prompt = next(p for p in replies["prompts"] if "Create ONLY a day-by-day" in p)
+    assert "not by air" in prompt and "OUTBOUND FLIGHT" not in prompt
+
+
+@pytest.mark.parametrize("message", ["3 day Jaipur trip from Delhi by flight", "Fly me to Jaipur from Delhi for 3 days"])
+def test_the_user_can_still_fly(jaipur, serpapi, message):
+    assert "Flight: Delhi to Jaipur" in plan(message)["itinerary"]
+    assert [s for s in serpapi if s["engine"] == "google_flights"]
+
+
+def test_a_follow_up_can_change_to_flights(jaipur, serpapi):
+    assert plan("3 day Jaipur trip from Delhi", "go by flight instead")["land"] is None
+
+
+def test_a_train_that_takes_too_long_is_explained(jaipur, replies):
+    jaipur["by_land"] = {"there": way(30, 2000), "back": way(30, 2000)}
+    replies["JSON"][:] = [json.dumps(jaipur)]
+    answer = plan("3 day trip from Delhi by train")["answer"]
+    assert "You asked to go by train" in answer and "this plan flies" in answer
+
+
+@pytest.mark.parametrize(
+    "journey, asked, domestic, minutes",
+    [
+        (way(), "", True, 270),
+        (way(11, 590), "", True, None),  # Mumbai to Goa
+        (way(11, 590), "train", True, 660),
+        (way(4, 590, mode="car"), "", True, None),  # too fast to be true
+        (way(5, 350, mode="bus"), "", False, None),  # another country
+        (way(), "flight", True, None),
+        (way("soon"), "", True, None),
+        (None, "train", True, None),
+    ],
+)
+def test_choose_land(journey, asked, domestic, minutes):
+    land = choose_land(journey, asked, domestic, 1, "INR", ["Jaipur,IN"])
+    assert (land and land["minutes"]) == minutes
+
+
+def test_land_fares_are_for_the_group_and_believable():
+    assert choose_land(way(), "", True, 5, "INR", [])["fare"] == 4000
+    assert choose_land(way(5, 280, 5000, "car"), "", True, 5, "INR", [])["fare"] == 10000
+    assert choose_land(way(5, 280, 9), "", True, 1, "INR", ["Jaipur,IN"])["fare"] == 1760
+
+
+@pytest.mark.parametrize(
+    "messages, mode",
+    [
+        (("3 days in Jaipur by train",), "train"), (("a road trip to Agra",), "car"),
+        (("take a bus to Jaipur",), "bus"), (("with flights and hotels",), "flight"),
+        (("go by flight instead", "Jaipur by train"), "flight"), (("3 days in Jaipur",), ""),
+        (("fly instead of taking the train",), "flight"), (("by train, no flights",), "train"),
+    ],
+)
+def test_asked_mode(messages, mode):
+    assert asked_mode(*messages) == mode
+
+
+def test_the_models_own_station_rides_are_replaced(jaipur, replies):
+    night = ("22:00", "Hotel night: your hotel", 1)
+    replies["day-by-day"][:] = [
+        city_day(1, "Jaipur – Arrival", ("12:15", "Arrive at Jaipur Railway Station, take auto-rickshaw", 150),
+                 ("13:30", "Amber Fort", 550), night)
+        + city_day(2, "Jaipur – Departure", ("10:00", "Jal Mahal", 0),
+                   ("13:00", "Auto-rickshaw to Jaipur Railway Station for departure train", 150),
+                   ("15:45", "End of planned activities", 0))
+    ]
+    itinerary = plan("2 day Jaipur trip from Delhi")["itinerary"]
+    assert "Railway Station" not in itinerary and "End of planned" not in itinerary
+    assert "| 12:15 | Check-in at hotel" in itinerary and "Jal Mahal" in itinerary
+
+
+def test_a_fare_with_a_currency_sign_is_read():
+    assert choose_land(way(fare="₹1,500"), "", True, 1, "INR", [])["fare"] == 1500
 

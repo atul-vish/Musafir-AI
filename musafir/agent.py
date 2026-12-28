@@ -64,6 +64,7 @@ from .flights import (
     outbound_rule,
     read_time,
 )
+from .land import ASKED_LONGEST, asked_mode, choose_land, land_journey, land_rule, travel_section
 from .llm import FAST_MODEL, MAIN_MODEL, ContinuingLlm
 from .moves import join_cities
 from .review import apply_corrections, review_prompt
@@ -196,14 +197,20 @@ Today is {date.today()}. Reply with ONLY this JSON object:
                departure country>",
   "adults": <number of travellers, 1 if not said>,
   "flight_hours": <usual hours in total from from_city to city by air, with a
-                  stop if there is no direct flight, or 0 if unknown>}}
+                  stop if there is no direct flight, or 0 if unknown>,
+  "by_land": {{"there": {{"mode": "<train, bus or car: what most people take from
+              from_city to city if they do not fly, or what the user asks for>",
+              "km": <distance>, "hours": <usual hours>, "fare": <one ticket, or
+              one private car, in that currency>}},
+              "back": {{<the same from the last of the cities to from_city>}}}},
+              or null if there is no land route>}}
 """
 
 
 trip_agent = llm_agent(
     "trip_agent",
     "You read travel requests and reply only with JSON.",
-    max_tokens=800,
+    max_tokens=1000,
     model=FAST_MODEL,
 )
 
@@ -265,6 +272,20 @@ def read_trip(ctx: Context, node_input: str, user_message: str) -> str:
     ctx.state["currency"] = currency if re.fullmatch(r"[A-Z]{3}", currency) else ""
     adults = trip.get("adults")
     ctx.state["adults"] = adults if isinstance(adults, int) and 0 < adults <= 9 else 1
+    asked = asked_mode(user_message, request)
+    ways = trip.get("by_land")
+    ways = ways if isinstance(ways, dict) else {}
+    legs = [
+        choose_land(
+            ways.get(way), asked, ctx.state["domestic"], ctx.state["adults"],
+            ctx.state["currency"], cities,
+        )
+        for way in ("there", "back")
+    ]
+    # shortcut: a trip that is short one way only flies both ways. Mixing them
+    # needs one-way fares.
+    ctx.state["land"] = legs if home and cities and all(legs) else None
+    ctx.state["asked_mode"] = asked
     # Set again by the flight and hotel steps, so nothing old is left over.
     ctx.state["live_flight"] = None
     ctx.state["live_hotels"] = []
@@ -379,8 +400,16 @@ async def flights(
     days: int,
     flight_hours: float,
     airport_ride: int,
+    land: list | None,
+    asked_mode: str,
 ) -> None:
-    """Real flights from Google Flights, or the model's estimate without them."""
+    """Real flights from Google Flights, or the model's estimate without them.
+    A short trip by land needs none."""
+    if land:
+        ctx.state["flight_results"] = travel_section(
+            land, asked_mode, home, name_of(cities[0]), name_of(cities[-1]), currency
+        )
+        return
     if live.enabled() and home and arrivals and currency:
         first, last = name_of(arrivals[0]), flies_from(cities, airports)
         codes = [airports.get(name.lower()) for name in (home, first, last)]
@@ -431,8 +460,12 @@ def flight_times(
     clock_change: int | None,
     last_change: int | None,
     live_flight: dict | None,
+    land: list | None,
 ) -> None:
     """Work out how much later each flight lands, by the local clocks."""
+    if land:  # no flights
+        ctx.state["landing_shifts"], ctx.state["connecting"] = None, {}
+        return
     several = len(arrivals) > 1
     first = name_of(arrivals[0]) if arrivals else ""
     out = leg_minutes(flight_results, home, first) if several else None
@@ -609,10 +642,12 @@ def itinerary_prompt(
     currency: str,
     flights_loading: bool,
     hotels_loading: bool,
+    land: list | None,
+    home: str,
 ) -> str:
     length = (
         f"\nThe trip is exactly {days} days: write Day 1 to Day {days}, "
-        f"with the flight home on Day {days}."
+        f"with the {'journey' if land else 'flight'} home on Day {days}."
         if days
         else ""
     )
@@ -642,9 +677,9 @@ def itinerary_prompt(
         else ""
     )
     if len(cities) > 1:
+        last = name_of(cities[-1]) if land else flies_from(cities, airports)
         stays += (
-            f" The last night is in {flies_from(cities, airports)}, because the flight home "
-            "leaves from its airport. Write every move between cities as its own ride row, "
+            f" The last night is in {last}, because the journey home starts there. Write every move between cities as its own ride row, "
             'under the heading "Day N – A → B – theme", and sleep in B. If it is a flight, '
             'write "CONNECTING FLIGHT: A to B" with its own fare, leaving after 10:00. A day trip goes there '
             "and back the same day, and its heading names only the city slept in."
@@ -661,6 +696,21 @@ def itinerary_prompt(
             f'\nWrite the flight between them exactly once, as "CONNECTING FLIGHT: '
             f'{name_of(origin)} to {name_of(destination)}" with its own fare.{lands}'
         )
+    if land:
+        fares, journeys = "", land_rule(land, home, name_of(cities[0]), name_of(cities[-1]))
+    else:
+        fares = """
+- The flight home leaves from the airport of the city of the last night, or the
+  nearest one. Nothing is listed after the flight.
+- The return flight fare is charged once, on the outbound flight. The return
+  flight row then costs 0."""
+        journeys = f"""- Write the flight to the destination as one row, "OUTBOUND FLIGHT: Delhi to
+  Tokyo" with the real cities and the departure time, and the flight home as
+  one row, "RETURN FLIGHT: Tokyo to Delhi".
+- Do NOT write landing times, arrival rows or time zones, because the app adds
+  the landing times.{landings}
+- Do NOT write rides from or to an airport, because the app adds them. Allow 3
+  hours after a landing, and plan nothing in the 5 hours before the flight home. No day trip to another city on the last day."""
     return f"""
 Create ONLY a day-by-day travel itinerary for this trip — nothing else.
 Cover every single day from Day 1 through the final day — do not stop
@@ -693,22 +743,12 @@ Costs:
   are paid on the spot.
 - Every day with an overnight stay, so normally every day except the last,
   ends with exactly one row "Hotel night: <hotel name>" with that night's price.
-  Check-in and check-out rows cost 0.
-- The flight home leaves from the airport of the city of the last night, or the
-  nearest one. Nothing is listed after the flight.
-- The return flight fare is charged once, on the outbound flight. The return
-  flight row then costs 0.
+  Check-in and check-out rows cost 0.{fares}
 
 Times:
 - Every time is the local time of the place where it happens. The rows of a day
   are in time order and end before midnight.
-- Write the flight to the destination as one row, "OUTBOUND FLIGHT: Delhi to
-  Tokyo" with the real cities and the departure time, and the flight home as
-  one row, "RETURN FLIGHT: Tokyo to Delhi".
-- Do NOT write landing times, arrival rows or time zones, because the app adds
-  the landing times.{landings}
-- Do NOT write rides from or to an airport, because the app adds them. Allow 3
-  hours after a landing, and plan nothing in the 5 hours before the flight home. No day trip to another city on the last day.
+{journeys}
 - Say how each ride back to the hotel is made, with its fare.
 - Plan only places that are still open and where they are now. teamLab Borderless,
   for example, moved from Odaiba to Azabudai Hills in 2024.
@@ -853,6 +893,9 @@ async def corrected(ctx: Context, review: bool) -> str:
         )
     )
     unpaid = bool(unpaid_pass(itinerary))
+    land = ctx.state["land"]
+    if land:
+        itinerary = land_journey(itinerary, land, home, name_of(cities[0]), name_of(cities[-1]))
     airports = ctx.state["airports"]
     origin = flies_from(cities, airports)
     itinerary = ensure_return(itinerary, origin, home)
@@ -978,6 +1021,9 @@ def assemble_plan(
     user_message: str,
     live_flight: dict | None,
     live_hotels: list,
+    land: list | None,
+    asked_mode: str,
+    domestic: bool,
 ) -> str:
     """Join the finished sections as they are, so nothing is written twice."""
     node_input = drop_pass_advice(node_input)
@@ -1006,15 +1052,26 @@ def assemble_plan(
         else "flight details are AI estimates, not live data. Check airlines, times "
         "and fares before booking."
     )
-    if real and not live_flight:
+    if land:
+        note = (
+            ("Hotel rates are from Google Hotels; prices change, so check before booking. "
+             if live_hotels else "Hotel prices are estimates. ")
+            + "Travel times, fares, food and ticket costs are AI estimates."
+        )
+    elif domestic and asked_mode not in ("", "flight"):
+        flight_results = (
+            f"*You asked to go by {asked_mode}. The app found no such journey of up to "
+            f"{ASKED_LONGEST} hours each way, so this plan flies.*\n\n{flight_results}"
+        )
+    if real and not live_flight and not land:
         note += " Flight details are AI estimates too."
-    if real and not live_hotels:
+    if real and not live_hotels and not land:
         note += " Hotel prices are estimates too."
     answer = f"""{node_input}
 
 {budget}
 
-## Flight Information
+## Travel Information
 {flight_results}
 
 ## Hotel Suggestions

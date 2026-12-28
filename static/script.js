@@ -74,7 +74,7 @@ function renderPlan(markdown, info) {
 }
 
 const SECTIONS = [
-    ["flight_results", "Flight Information"],
+    ["flight_results", "Travel Information"],
     ["hotel_results", "Hotel Suggestions"],
     ["weather_results", "Weather Information"],
     ["itinerary", "Day-by-Day Itinerary"]
