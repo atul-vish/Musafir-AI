@@ -60,6 +60,7 @@ from .flights import (
     landing,
     lands_much_earlier,
     leg_minutes,
+    one_outbound,
     outbound_rule,
     read_time,
 )
@@ -269,7 +270,9 @@ def read_trip(ctx: Context, node_input: str, user_message: str) -> str:
     ctx.state["live_hotels"] = []
     ctx.state["flights_loading"] = ctx.state["hotels_loading"] = False
     hours = trip.get("flight_hours")
-    ctx.state["flight_hours"] = hours if isinstance(hours, (int, float)) and 0 < hours < 48 else 0
+    # Without it the itinerary is written again once the real flight is known.
+    unknown = 2 if ctx.state["domestic"] else 0
+    ctx.state["flight_hours"] = hours if isinstance(hours, (int, float)) and 0 < hours < 48 else unknown
 
     # The first city in each country is the one flown to.
     arrivals = [
@@ -466,7 +469,7 @@ def flight_times(
     differences = [
         time_difference(name_of(city), change)
         for city, change in zip(arrivals, changes)
-        if change is not None
+        if change is not None and (change or not ctx.state["domestic"])
     ]
     if differences:
         ctx.state["flight_results"] = (
@@ -642,7 +645,8 @@ def itinerary_prompt(
         stays += (
             f" The last night is in {flies_from(cities, airports)}, because the flight home "
             "leaves from its airport. Write every move between cities as its own ride row, "
-            'under the heading "Day N – A → B – theme", and sleep in B. A day trip goes there '
+            'under the heading "Day N – A → B – theme", and sleep in B. If it is a flight, '
+            'write "CONNECTING FLIGHT: A to B" with its own fare, leaving after 10:00. A day trip goes there '
             "and back the same day, and its heading names only the city slept in."
         )
     if hotels_loading:
@@ -852,7 +856,7 @@ async def corrected(ctx: Context, review: bool) -> str:
     airports = ctx.state["airports"]
     origin = flies_from(cities, airports)
     itinerary = ensure_return(itinerary, origin, home)
-    itinerary = fix_return_city(itinerary)
+    itinerary = one_outbound(fix_return_city(itinerary))
     if live_flight:
         itinerary = live.apply_flights(
             itinerary, live_flight, live_flight["return_from"], home
@@ -874,6 +878,8 @@ async def corrected(ctx: Context, review: bool) -> str:
         taxi=taxi,
         early=120 if ctx.state["domestic"] else 180,
         ride=ride_home(cities, airports, ctx.state["airport_ride"]),
+        cities=cities,
+        codes=airports,
     )
     itinerary = fix_places(itinerary)
     if review:

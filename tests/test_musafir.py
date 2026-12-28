@@ -30,6 +30,7 @@ from musafir.agent import root_agent, travel_days
 from musafir.budget import check_budget, read_budget, remove_claims
 from musafir.checks import (
     drop_pass_advice,
+    moves_city,
     add_fares,
     drop_defunct_airlines,
     drop_repeated_hotels,
@@ -1626,4 +1627,71 @@ def test_no_advice_to_buy_a_pass():
     assert drop_pass_advice(summary) == (
         "**Trip Summary**\nSee Tokyo. Then fly home.\n\n- Pack a jacket for the mountain pass."
     )
+
+
+def test_a_second_outbound_flight_keeps_its_own_fare(serpapi, replies):
+    replies["JSON"][:] = [
+        '{"request": "4 day Thailand trip", "city": "Bangkok,TH", "days": 4, "from_city": "Delhi,IN", '
+        '"cities": ["Bangkok,TH", "Phuket,TH"], "start_date": "2027-03-01", "currency": "INR", '
+        '"airports": {"Delhi": "DEL", "Bangkok": "BKK", "Phuket": "HKT"}}'
+    ]
+    night = ("22:00", "Hotel night: your hotel", 1)
+    replies["day-by-day"][:] = [
+        city_day(1, "Bangkok – Arrival", ("07:00", "OUTBOUND FLIGHT: Delhi to Bangkok", 9), night)
+        + city_day(2, "Bangkok – Temples", ("09:00", "Wat Arun", 5), night)
+        + city_day(3, "Bangkok → Phuket – Beach", ("08:00", "Breakfast at hotel", 0),
+                   ("11:00", "OUTBOUND FLIGHT: Bangkok to Phuket", 12000), ("15:00", "Beach", 0), night)
+        + city_day(4, "Phuket – Departure", ("21:00", "RETURN FLIGHT: Phuket to Delhi", 0))
+    ]
+    itinerary = plan("4 day Thailand trip from Delhi")["itinerary"]
+    assert itinerary.count("71000") == 1
+    assert "| 11:00 | Flight: Bangkok to Phuket | 12000 |" in itinerary
+    assert "| 08:15 | Airport Rail Link train to the airport (BKK) | 180 |" in itinerary
+    assert "Hotel night: Inn Phuket" in itinerary
+
+
+RAJASTHAN = ["Jaipur,IN", "Udaipur,IN"]
+
+
+@pytest.mark.parametrize("cost", [2500, 0])
+def test_a_car_to_the_next_city_is_not_a_city_bus(cost):
+    row = "Private car hire Jaipur → Udaipur (6 h)"
+    text = city_day(1, "Jaipur → Udaipur – Journey", ("08:00", row, cost), ("14:30", "Check-in at hotel", 0),
+                    ("22:00", "Hotel night: A B", 9)).replace("## ", "")
+    assert f"| 08:00 | {row} | {cost} |" in price_rides(text, RAJASTHAN)
+    assert "from the hotel" not in price_rides(text, RAJASTHAN)
+    assert bool(fare_rides(text, RAJASTHAN)) == (cost == 0)  # then its fare is asked for
+
+
+@pytest.mark.parametrize(
+    "activity, moves",
+    [("Taxi Jaipur → Udaipur", True), ("Drive to Udaipur (6 h)", True), ("Taxi to Udaipur City Palace", False),
+     ("Taxi back to hotel", False)],
+)
+def test_moves_city(activity, moves):
+    assert moves_city(activity, RAJASTHAN) == moves
+
+
+def test_rides_cost_less_in_india_than_in_japan():
+    text = timed_day(1, ("10:00", "Metro to the fort", 0), ("18:00", "Flight: Jaipur to Delhi", 0))
+    assert "| 10:00 | Metro to the fort | 70 |" in price_rides(text, RAJASTHAN)
+    assert "| 10:00 | Metro to the fort | 176 |" in price_rides(text, ["Tokyo,JP"])
+    assert "(JAI) | 280 |" in airport_rides(text, "Delhi", None, ("JAI", "JAI"), cities=RAJASTHAN)
+
+
+def test_a_sight_is_not_moved_into_the_evening_by_a_late_landing():
+    text = timed_day(1, ("09:55", "Flight: Delhi to Bangkok", 9), ("16:50", "Visit Grand Palace", 500),
+                     ("20:00", "Dinner in Chinatown", 400), ("22:00", "Hotel night: A", 9))
+    ridden = airport_rides(text, "Delhi", 355, ("BKK", "BKK"))
+    assert "Grand Palace" not in ridden and "Dinner in Chinatown" in ridden
+
+
+def test_a_domestic_trip_has_no_time_difference(serpapi, replies):
+    replies["JSON"][:] = [
+        '{"request": "3 day Goa trip", "city": "Goa,IN", "days": 3, "from_city": "Mumbai,IN", '
+        '"start_date": "2027-03-01", "currency": "INR", "flight_hours": 0, '
+        '"airports": {"Mumbai": "BOM", "Goa": "GOI"}}'
+    ]
+    state = plan("3 day Goa trip from Mumbai")
+    assert "Time difference" not in state["answer"] and state["flight_hours"] == 2
 

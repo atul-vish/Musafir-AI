@@ -159,6 +159,16 @@ def drop_repeated_flights(lines: list[str]) -> list[str]:
     return kept
 
 
+def one_outbound(itinerary: str) -> str:
+    """Only the first flight comes from home. The model also calls a later one
+    on the trip outbound, which would get the fare and times of the first."""
+    first, *rest = re.split(r"(?i)(?=\bOUTBOUND FLIGHT\b)", itinerary)
+    if not rest:
+        return itinerary
+    later = [re.sub(r"(?i)^OUTBOUND", "CONNECTING", part) for part in rest[1:]]
+    return "".join([first, rest[0], *later])
+
+
 def add_landings(
     itinerary: str, shifts: list | None, connecting: dict | None = None
 ) -> str:

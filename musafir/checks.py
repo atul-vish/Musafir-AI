@@ -59,6 +59,17 @@ def drop_pass_advice(summary: str) -> str:
     return "\n".join(kept)
 
 
+CAR = re.compile(r"\b(?:car|taxi|cab|drive|van|jeep)\b", re.I)
+
+
+def moves_city(activity: str, cities: list) -> bool:
+    """Whether a row goes to another city of the trip, not to a sight there."""
+    places = "|".join(re.escape(c.split(",")[0].strip()) for c in cities if c)
+    return bool(places) and bool(
+        re.search(rf"(?i)(?:→|->|\bto)\s*(?:{places})\W*(?:\(.*)?$", activity.strip())
+    )
+
+
 def fare_rides(itinerary: str, cities: list) -> list[str]:
     """Rides between cities, or on a pass, to price one by one.
     None if a pass is bought, because then the rides are paid for."""
@@ -76,10 +87,16 @@ def fare_rides(itinerary: str, cities: list) -> list[str]:
             and re.search(rf"(?i)\b(?:{places})\b", row)
         )
 
+    def unpaid_car(row: str) -> bool:
+        cells = row.strip().strip("|").split("|")
+        return bool(
+            len(cells) == 3 and CAR.search(row) and moves_city(cells[1], cities)
+        ) and read_cost(last_cell(row), "") == 0
+
     return [
         r
         for r in rows
-        if (PASS.search(r) or between_cities(r))
+        if (PASS.search(r) or between_cities(r) or unpaid_car(r))
         and not NOT_A_RIDE.search(r)
         and not re.search(r"(?i)\bflight\b", r)
     ]
@@ -137,7 +154,7 @@ def label_free(itinerary: str) -> str:
             label = "Not priced"
         elif INCLUDED.search(activity):
             label = "Included"
-        elif RIDE.search(activity) and not re.search(r"\bwalk", activity, re.I):
+        elif (RIDE.search(activity) or CAR.search(activity)) and not re.search(r"\bwalk", activity, re.I):
             label = "Not priced"
         else:
             label = "Free"
