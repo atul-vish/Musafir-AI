@@ -8,6 +8,8 @@ import asyncio
 import json
 import re
 import os
+from datetime import date
+from types import SimpleNamespace
 
 os.environ.setdefault("GROQ_API_KEY", "test")
 
@@ -26,7 +28,7 @@ import app
 from app import run_travel_agent, saving, warm_up
 from musafir import live, tools
 from musafir import agent as agents
-from musafir.agent import root_agent, travel_days
+from musafir.agent import corrected, root_agent, travel_days, trip_money
 from musafir.budget import check_budget, read_budget, remove_claims
 from musafir.checks import (
     drop_pass_advice,
@@ -35,13 +37,14 @@ from musafir.checks import (
     drop_defunct_airlines,
     drop_repeated_hotels,
     fare_rides,
+    fix_names,
     fix_places,
     insert_days,
     label_free,
     unpaid_pass,
     unpriced,
 )
-from musafir.costs import with_totals
+from musafir.costs import read_cost, with_totals
 from musafir.flights import (
     add_landings,
     clock_changes,
@@ -59,7 +62,10 @@ from musafir.land import asked_mode, choose_land
 from musafir.llm import FAST_MODEL, INCOMPLETE, MAIN_MODEL, NOT_GENERATED, asked_wait
 from musafir.moves import join_cities
 from musafir.review import apply_corrections, numbered
+from musafir.road import asked_for, is_easy, plan_road, read_towns, real_places, road_budget, road_days, towns_between
+from musafir.schedule import stay_near, add_meals, follow, market_days, open_on, read_places, travel
 from musafir.rides import airport_rides, price_rides
+from musafir.tours import tour_hours
 from musafir.weather import format_weather
 
 NOON = 1798804800  # 2027-01-01 12:00 UTC
@@ -126,7 +132,11 @@ def replies(monkeypatch):
 
     monkeypatch.setattr(LiteLLMClient, "acompletion", acompletion)
     monkeypatch.setattr(tools, "call_mcp", call_mcp)
+    async def locate(cities):
+        return {}  # the model's positions stay
+
     monkeypatch.setattr(tools, "get_weather", get_weather)
+    monkeypatch.setattr(tools, "locate", locate)
     return replies
 
 
@@ -177,14 +187,25 @@ def test_unreadable_trip_falls_back_to_the_message(replies):
     assert "isn't available right now" in state["weather_results"]
 
 
+def test_an_unreadable_request_is_read_again_by_the_main_model(replies):
+    replies["JSON"][:] = ["sorry, no", '{"request": "3 day Dubai trip", "city": "Dubai,AE"}']
+    state = plan("3 days in Dubai")
+    assert state["cities"] == ["Dubai,AE"] and not state["unread"]
+
+
+def test_a_request_read_by_neither_model_is_called_out(replies):
+    replies["JSON"][:] = ["sorry, no"]
+    assert "could not read your request" in plan("3 days in Dubai")["answer"]
+
+
 def test_cut_off_answers_are_continued(replies):
     replies["day-by-day"][:] = ["PART1 <cut>", "PART2 <cut>", "PART3"]
-    assert plan("3 days in Dubai")["itinerary"] == "PART1 PART2 PART3"
+    assert plan("3 days in Dubai")["itinerary"].endswith("PART1 PART2 PART3")
 
 
 def test_failed_continuation_keeps_the_text_so_far(replies):
     replies["day-by-day"][:] = ["PART1 <cut>", "<error>"]
-    assert plan("3 days in Dubai")["itinerary"] == "PART1 " + INCOMPLETE
+    assert plan("3 days in Dubai")["itinerary"].endswith("PART1 " + INCOMPLETE)
 
 
 def test_null_city_skips_the_weather(replies):
@@ -316,8 +337,8 @@ def test_app_adds_up_the_costs(replies):
     replies["day-by-day"][:] = [f"{first}{wrong}\n{last}"]
     state = plan("2 days in Dubai")
     assert "| **Day 1 total** | | **INR 24,000** |\n" in state["itinerary"]
-    assert "| **Day 2 total** | | **INR 1,376** |" in state["itinerary"]  # with a ride there
-    assert "Trip total: INR 25,376** (days: 2, hotel nights: 1)" in state["answer"]
+    assert "| **Day 2 total** | | **INR 2,520** |" in state["itinerary"]  # with a ride there and breakfast
+    assert "Trip total: INR 26,520** (days: 2, hotel nights: 1)" in state["answer"]
     assert "99" not in state["itinerary"]
 
 
@@ -625,14 +646,14 @@ def test_meals_get_a_real_price():
         1,
         ("Breakfast at hotel", "0"),
         ("Dinner in Shibuya", "0"),
-        ("Stroll Gion", "0"),
+        ("Visit Gion", "0"),
     )
     rows = unpriced(text)
-    assert [r.split("|")[2].strip() for r in rows] == ["Dinner in Shibuya", "Stroll Gion"]
+    assert [r.split("|")[2].strip() for r in rows] == ["Dinner in Shibuya", "Visit Gion"]
     fixed = add_fares(text, rows, "JPY 3000 x 0.5\nJPY 0 x 0.5")
     assert "| Dinner in Shibuya (about JPY 3,000) | 1,500 |" in fixed
-    assert "| Stroll Gion | 0 |" in fixed
-    assert unpriced(day(1, ("Stroll Gion", "0"))) == []
+    assert "| Visit Gion | 0 |" in fixed
+    assert unpriced(day(1, ("Visit Gion", "0"))) == []
 
 
 def test_zero_costs_say_why():
@@ -685,7 +706,7 @@ def test_plan_gets_the_missing_day_and_fare(replies):
     replies["missing from"][:] = [day(2, ("Temple", "500")), "JPY 1400 x 0.57"]
     answer = plan("3 day Japan trip")["answer"]
     assert "Day 3 total" in answer and "Temple" in answer
-    assert "Trip total: INR 1,298**" in answer and "covers only" not in answer
+    assert "| 798 |" in answer and "Not added up" not in answer and "covers only" not in answer
 
 
 def test_plan_says_what_is_left_out_if_the_fix_fails(replies):
@@ -1137,7 +1158,7 @@ def test_the_plan_check_is_applied_and_added_up(serpapi, replies):
     number = next(line.split(" |")[0] for line in prompt.splitlines() if "| Temple |" in line)
     replies["check travel"][:] = [f"{number} | 09:00 | Open Temple | 700 | closed"]
     itinerary = plan("3 day Japan trip from Delhi")["itinerary"]
-    assert "Open Temple | 700 |" in itinerary and "INR 6,602" in itinerary
+    assert "Open Temple | 700 |" in itinerary and "| Dinner at a local restaurant nearby | 1056 |" in itinerary
 
 
 @pytest.mark.parametrize("reply", ["<limit>try again in 20s", "<error>", "Sorry, I cannot help"])
@@ -1808,3 +1829,739 @@ def test_the_models_own_station_rides_are_replaced(jaipur, replies):
 def test_a_fare_with_a_currency_sign_is_read():
     assert choose_land(way(fare="₹1,500"), "", True, 1, "INR", [])["fare"] == 1500
 
+
+
+# ---------- Hostels, meals and rides by distance ----------
+
+
+def test_a_hostel_is_only_booked_if_asked_for(monkeypatch):
+    def place(name, rate, description=None):
+        return {"name": name, "type": "hotel", "overall_rating": 4.6, "description": description,
+                "rate_per_night": {"extracted_lowest": rate}}
+
+    everything = [
+        place("Whoopers Boutique Hotel", 1420, "Laid-back hostel offering a pool"), place("The Hosteller", 1610),
+        place("goSTOPS Baga", 1458, "Bright dorms & private rooms"), place("Vibes Inn", 644), place("Sea Inn", 1967),
+    ]
+
+    async def search(**params):
+        return {"properties": everything}
+
+    def names(**options):
+        found = asyncio.run(live.city_hotels("Goa", None, None, "INR", 1, False, **options))
+        return [hotel["name"] for hotel in found]
+
+    monkeypatch.setattr(live, "search", search)
+    assert names() == ["Sea Inn"]
+    assert "Whoopers Boutique Hotel" in names(hostel=True)
+    everything.pop()
+    assert len(names()) == 3  # better a hostel than nothing
+
+
+@pytest.mark.parametrize("message, asked", [
+    ("Goa trip in a hostel", True), ("backpacking in Goa", True), ("Goa trip, no hostels please", False), ("Goa trip", False),
+])
+def test_asks_for_a_hostel(message, asked):
+    assert live.asks_hostel(message) == asked
+
+
+def test_what_google_says_about_a_hotel():
+    about = live.about({
+        "gps_coordinates": {"latitude": 15.6, "longitude": 73.7}, "amenities": ["Free breakfast"],
+        "nearby_places": [{"name": "Goa Dabolim International Airport", "transportations": [
+            {"type": "Taxi", "duration": "1 hr 16 min"}, {"type": "Public transport", "duration": "2 hr"}]}],
+    })
+    assert about == {"at": [15.6, 73.7], "breakfast": True,
+                     "airports": {"Goa Dabolim International Airport": {"taxi": 76, "public": 120}}}
+    assert live.about({}) == {"at": None, "breakfast": False, "airports": {}}
+
+
+GOA = ["Goa,IN"]
+INN = [{"name": "Sea Inn", "city": "Goa", "at": [15.600, 73.745], "breakfast": False}]
+SPOTS = {"Fort Aguada": [[15.492, 73.774]], "Colva Beach": [[15.277, 73.913]], "Chapora Fort": [[15.606, 73.738]],
+         "Candolim Market": [[15.518, 73.763]]}
+SLEEP = ("22:00", "Hotel night: Sea Inn", 967)
+
+
+def goa_day(*rows):
+    """A second day in Goa, after a night in the hotel."""
+    return city_day(1, "Goa", ("15:00", "Check-in at hotel", 0), SLEEP) + city_day(2, "Goa", *rows)
+
+
+def second(text):
+    return text.split("**Day 2")[1]
+
+
+def test_airport_rides_use_googles_time_from_the_hotel():
+    text = city_day(1, "Goa", ("13:55", "Flight: Mumbai to Goa", 8476), ("17:10", "Check-in at hotel", 0), SLEEP) + city_day(
+        2, "Goa", ("09:00", "Beach", 0), ("14:35", "Flight: Goa to Mumbai", 0))
+
+    def rides(**ways):
+        return airport_rides(text, "Mumbai", 75, ("GOI", "GOI"), early=120, cities=GOA, real=(ways, ways))
+
+    far = rides(taxi=76, public=172)
+    assert "| 16:10 | Taxi from the airport (GOI) to the city | 1560 |" in far
+    assert "| 17:26 | Check-in at hotel" in far and "| 11:15 | Taxi to the airport (GOI) | 1560 |" in far
+    assert "| 11:50 | Public transport to the airport (GOI) | 280 |" in rides(taxi=31, public=44)
+
+
+def test_every_free_midday_and_evening_has_a_meal():
+    text = goa_day(("09:00", "Fort", 200), ("16:00", "Beach", 0), SLEEP) + city_day(
+        3, "Goa", ("09:00", "Lunch box class", 900), ("11:15", "Taxi to the airport (GOI)", 1500), ("16:35", "Flight: Goa to Mumbai", 0))
+    fixed = add_meals(text.replace("Lunch box class", "Market"), GOA, 1, INN)
+    assert "| 19:00 | Dinner near the hotel | 422 |" in fixed.split("**Day 2")[0]
+    day = second(fixed).split("**Day 3")[0]
+    assert "| 08:15 | Breakfast at hotel | 176 |" in day
+    assert "| 12:30 | Lunch at a local restaurant nearby | 282 |" in day and "| 19:00 | Dinner" in day
+    assert "| 12:30 | Lunch at the airport | 282 |" in fixed and fixed.count("Dinner") == 2
+    assert add_meals(fixed, GOA, 1, INN) == fixed  # nothing twice
+
+
+def test_no_meal_during_a_flight_or_train_but_a_car_can_stop():
+    train = city_day(1, "Jaipur", ("07:00", "Train: Delhi → Jaipur, arrives about 14:45", 900), ("15:00", "Fort", 200), SLEEP)
+    assert "Lunch" not in add_meals(train, ["Jaipur,IN"], 1, [])
+    car = city_day(1, "Jaipur → Udaipur", ("08:00", "Private car Jaipur → Udaipur", 6000), ("14:30", "Check-in at hotel", 0), SLEEP)
+    assert "| 12:30 | Lunch stop on the way |" in add_meals(car, RAJASTHAN, 1, [])
+
+
+def test_added_meals_cost_what_the_others_do_and_breakfast_follows_the_hotel():
+    text = goa_day(("08:00", "Breakfast at hotel (included)", 0), ("12:30", "Lunch at a café", 500), SLEEP) + city_day(
+        3, "Goa", ("09:00", "Fort", 0), ("13:00", "Lunch at a shack", 5000), SLEEP)
+    fixed = add_meals(text, GOA, 1, INN)
+    assert "| Breakfast at hotel | 176 |" in second(fixed) and "(included)" not in fixed
+    free = add_meals(text.replace("Hotel night: Sea Inn", "Hotel night: Free Inn"), GOA, 1, [INN[0] | {"name": "Free Inn", "breakfast": True}])
+    assert free.count("| Breakfast at hotel (included) | 0 |") == 2
+    odd = goa_day(("12:30", "Lunch at a café", 500), SLEEP) + city_day(3, "Goa", ("12:30", "Lunch", 480), SLEEP) + city_day(
+        4, "Goa", ("12:30", "Lunch at a shack", 5000), SLEEP)
+    assert "| Lunch at a shack | 500 |" in add_meals(odd, GOA, 1, INN)
+
+
+def test_the_list_of_places_is_read_and_removed():
+    text, places = read_places(goa_day(SLEEP) + "\n**PLACES**\n- Fort Aguada: 15.492, 73.774\nCity Palace: 26.9, 75.8\nCity Palace: 24.5, 73.6")
+    assert places == {"Fort Aguada": [[15.492, 73.774]], "City Palace": [[26.9, 75.8], [24.5, 73.6]]}
+    assert "PLACES" not in text and "15.492" not in text and "Hotel night" in text
+    assert read_places("no list") == ("no list", {})
+
+
+def test_travel_follows_the_distance():
+    assert travel(0.8, 1, 1, False) == ("Walk", 15, 0)
+    assert travel(5, 0.4, 2, False) == ("Public transport", 25, 1.6)
+    assert travel(47, 0.4, 1, False)[:2] == ("Taxi", 85)  # not two hours on a bus
+    assert travel(47, 1, 1, False)[0] == "Public transport"  # taxis are dear there
+
+
+def test_a_long_ride_costs_and_takes_more():
+    text = goa_day(("13:00", "Public transport to Colva Beach", 70), ("13:30", "Relax on Colva Beach", 0),
+                   ("21:00", "Public transport back to hotel", 70), SLEEP)
+    day = second(follow(text, SPOTS, INN, GOA))
+    out = re.search(r"\| (\d+:\d+) \| Taxi to Colva Beach \| (\d+) \|", day)
+    assert out[1] < "12:15" and 1500 < int(out[2]) < 2500
+    assert "Taxi back to hotel" in day and "| 22:00 | Hotel night" not in day  # home later than planned
+
+
+def test_a_missing_ride_between_two_places_is_added_once():
+    text = goa_day(("09:00", "Public transport from the hotel", 70), ("09:15", "Auto-rickshaw to Fort Aguada", 300),
+                   ("10:00", "Fort Aguada (entry)", 200), ("13:00", "Lunch at Candolim Market", 500),
+                   ("15:00", "Public transport back to hotel", 70), SLEEP)
+    day = second(follow(text, SPOTS, INN, GOA))
+    assert "from the hotel" not in day and day.count("Fort Aguada |") == 1
+    assert re.search(r"Public transport to Candolim Market \| 70 \|\n\| 13:00 \| Lunch at Candolim Market", day)
+
+
+def test_a_place_with_the_same_name_in_another_city_is_not_visited():
+    places = SPOTS | {"City Palace": [[24.576, 73.683]]}
+    text = goa_day(("09:00", "Public transport to Fort Aguada", 70), ("10:00", "Fort Aguada", 0), ("12:00", "City Palace", 0), SLEEP)
+    assert "to City Palace" not in follow(text, places, INN, GOA)
+
+
+def test_what_no_longer_fits_before_the_flight_is_dropped():
+    text = goa_day(("09:30", "Public transport to Colva Beach", 70), ("10:00", "Relax on Colva Beach", 0),
+                   ("11:15", "Taxi to the airport (GOI)", 1500), ("14:35", "Flight: Goa to Mumbai", 0))
+    day = second(follow(text.replace("09:30", "10:15").replace("10:00", "10:45"), SPOTS, INN, GOA))
+    times = re.findall(r"(?m)^\| (\d+:\d+)", day)
+    assert times == sorted(times) and "| 11:15 | Taxi to the airport" in day
+
+
+def test_rides_stay_as_they_are_without_positions():
+    text = goa_day(("09:00", "Public transport to Fort Aguada", 70), ("10:00", "Fort Aguada", 0),
+                   ("20:00", "Public transport back to hotel", 70), SLEEP)
+    assert follow(text, {}, [], GOA) == text
+
+
+def test_the_plan_never_shows_the_coordinates(serpapi, replies):
+    replies["day-by-day"][0] += "\nPLACES\nTemple: 35.71, 139.79"
+    state = plan("3 day Japan trip from Delhi")
+    assert state["places"] == {"Temple": [[35.71, 139.79]]} and "35.71" not in state["answer"]
+
+
+def test_the_hotels_own_name_is_the_hotel():
+    """Rows of a real plan: the model names the hotel and writes "site → Hotel"."""
+    inn = {"name": "Ambay Villa, A Luxury Stay", "city": "Udaipur", "rate": 1541, "at": [24.58, 73.70], "breakfast": True}
+    text = city_day(1, "Udaipur", ("13:30", "Check‑in Ambay Villa", 0), ("14:30", "Lunch at Ambay Villa", 350),
+                    ("15:30", "Fort", 600), ("18:00", "Public transport site → Hotel", 70), ("18:30", "Dinner at Ambay Villa", 350),
+                    ("22:00", "Hotel night: Ambay Villa", 1))
+    text = live.apply_hotels(text, [inn])
+    assert "| Check‑in at hotel |" in text and "Lunch at the hotel" in text and "Dinner at the hotel" in text
+    assert "Hotel night: Ambay Villa, A Luxury Stay | 1541" in text
+    fixed = follow(price_rides(text, ["Udaipur,IN"]), {"Fort": [[24.62, 73.70]]}, [inn], ["Udaipur,IN"])
+    assert fixed.count("back to hotel") == 1 and "to the hotel" not in fixed and "→" not in fixed
+
+
+@pytest.mark.parametrize("row, name", [
+    ("Check‑in at Whoopers Hotel, Anjuna (free)", "Check‑in at hotel"), ("Check-out Ambay Villa", "Check-out from the hotel"),
+    ("Check-in at Sea Inn, lunch", "Check-in at the hotel, lunch"), ("Check-in and walk to the fort", "Check-in and walk to the fort"),
+    ("Check‑out, store luggage at hotel (free)", "Check‑out, store luggage at hotel (free)"),
+])
+def test_check_in_names_no_other_hotel(row, name):
+    text = live.apply_hotels(goa_day(("09:00", row, 0), SLEEP), [INN[0] | {"rate": 967}])
+    assert f"| 09:00 | {name} | 0 |" in text
+
+
+def test_a_drive_is_a_ride():
+    text = goa_day(("09:30", "Drive to Fort Aguada", 300), ("10:30", "Fort Aguada", 0), ("12:30", "Lunch", 300), SLEEP)
+    day = second(follow(price_rides(text, GOA), SPOTS, INN, GOA))
+    assert re.search(r"Drive to Fort Aguada \| 6\d\d", day) and "transport to Fort Aguada" not in day and "from the hotel" not in day
+
+
+# ---------- One day's scooter, market days and trips past the hotel ----------
+
+
+def test_a_meal_that_mentions_transport_keeps_its_price():
+    row = "Dinner at The Wharf (Panaji branch, public transport)"
+    text = goa_day(("13:00", "Lunch at Souza", 1000), ("20:00", row, 1400), ("22:00", "Hotel night: Sea Inn", 967))
+    text = follow(price_rides(add_meals(text, ["Goa,IN"], 1, INN), ["Goa,IN"]), SPOTS, INN, ["Goa,IN"])
+    assert "| Dinner at The Wharf (Panaji branch) | 1400 |" in text
+
+
+def test_nobody_is_asked_what_shopping_or_a_pool_costs():
+    text = day(1, ("Shopping at Central Mall", "0"), ("Relax at the pool", "0"), ("Dinner at Thalassa", "0"), ("Fort museum", "0"))
+    assert [row.split("|")[2].strip() for row in unpriced(text)] == ["Dinner at Thalassa", "Fort museum"]
+
+
+def test_bom_jesus_is_spelled_right():
+    assert fix_names("Visit Basilica of Bom Bom (free)") == "Visit Basilica of Bom Jesus (free)"
+    assert fix_names("Basilica of Bom Jesus: 15.5, 73.9") == "Basilica of Bom Jesus: 15.5, 73.9"
+
+
+def test_a_hired_scooter_replaces_the_paid_rides():
+    text = follow(goa_day(
+        ("08:00", "Public transport from the hotel", 70), ("08:30", "Hire scooter for the day", 350),
+        ("10:00", "Visit Fort Aguada", 0), ("13:00", "Return scooter", 0),
+        ("15:00", "Public transport to Chapora Fort", 70), ("15:30", "Chapora Fort", 0),
+        ("20:00", "Return scooter to rental point & public transport to hotel", 70), SLEEP,
+    ), SPOTS, INN, ["Goa,IN"])
+    rows = second(text)
+    assert "Public transport" not in rows and "| Return scooter |" not in rows
+    assert "| Scooter to Fort Aguada | Included |" in rows and "| Scooter to Chapora Fort | Included |" in rows
+    assert "back to hotel and return it | Included |" in rows
+
+
+def market_trip(*headings):
+    nights = [(("10:00", name, 0), ("22:00", "Hotel night: Sea Inn", 967)) for name in headings]
+    return "".join(city_day(n, "Goa", *rows) for n, rows in enumerate(nights, 1)) + city_day(len(nights) + 1, "Goa", ("10:00", "Pack", 0))
+
+
+def test_a_weekly_market_moves_to_its_day():
+    # 27 January 2027 is a Wednesday, so day 4 is the Saturday.
+    text = market_trip("Beach", "Fort", "Church", "Palolem", "Arpora Saturday Night Market", "Museum")
+    days = re.split(r"(?m)^(?=\W*Day \d+ )", market_days(text, ["Goa,IN"], date(2027, 1, 27)))
+    assert "Arpora" in days[4] and "Palolem" in days[5]
+    assert [re.search(r"Day (\d)", d)[1] for d in days[1:]] == list("1234567")
+    fine = market_trip("Beach", "Fort", "Church", "Arpora Saturday Night Market", "Palolem")
+    assert market_days(fine, ["Goa,IN"], date(2027, 1, 27)) == fine
+
+
+def test_a_market_without_its_day_is_left_out():
+    text = market_trip("Beach", "Anjuna Flea Market", "Fort")  # Thursday; no Wednesday to swap with
+    assert "Flea" not in market_days(text, ["Goa,IN"], date(2027, 1, 27))
+    assert open_on("Chatuchak Market") == {5, 6} and open_on("Flea market (Wednesdays)") == {2}
+    assert not open_on("Shopping at Panaji market")
+
+
+def test_no_trip_past_the_hotel_on_the_way_to_the_next_place():
+    spots = SPOTS | {"Old Church": [[15.501, 73.912]], "Miramar Beach": [[15.480, 73.810]]}
+    rows = second(follow(goa_day(
+        ("10:00", "Visit Old Church", 0), ("16:30", "Return public transport to hotel", 70),
+        ("17:20", "Taxi to Miramar Beach", 730), ("18:00", "Evening at Miramar Beach", 0),
+        ("21:00", "Public transport back to hotel", 70), SLEEP,
+    ), spots, INN, ["Goa,IN"]))
+    assert rows.count("back to hotel") == 1 and rows.count("to Miramar Beach |") == 1
+
+
+def test_a_far_dinner_is_on_the_way_back():
+    spots = {"Palolem Beach": [[15.010, 74.023]], "Martin's Corner (Calangute)": [[15.541, 73.757]]}
+    rows = second(follow(goa_day(
+        ("11:00", "Swim at Palolem Beach", 0), ("17:30", "Taxi back to hotel", 2532),
+        ("20:10", "Public transport from the hotel", 70), ("20:40", "Dinner at Martin's Corner (South Goa outlet)", 1300),
+        ("22:15", "Public transport back to hotel", 70), ("22:30", "Hotel night: Sea Inn", 967),
+    ), spots, INN, ["Goa,IN"]))
+    assert "from the hotel |" not in rows and "| Taxi to Martin's Corner |" in rows
+    assert int(re.search(r"Taxi back to hotel \| (\d+)", rows)[1]) > 1000
+
+
+def test_both_ways_of_the_same_ride_cost_the_same():
+    rows = second(follow(goa_day(
+        ("19:00", "Public transport from the hotel", 70), ("19:30", "Dinner at Wharf House", 1500),
+        ("21:30", "Return to hotel by auto-rickshaw", 250), SLEEP,
+    ), SPOTS, INN, ["Goa,IN"]))
+    assert "| Public transport back to hotel | 70 |" in rows
+
+
+def test_places_with_their_area_in_brackets_are_found():
+    spots = {"Mum's Kitchen (Panaji)": [[15.480, 73.810]]}
+    rows = second(follow(goa_day(("13:00", "Lunch at Mum's Kitchen", 900), SLEEP), spots, INN, ["Goa,IN"]))
+    assert "to Mum's Kitchen |" in rows
+
+
+# ---------- Road trips ----------
+
+TOWNS = {
+    "Indore": (22.72, 75.86), "Ujjain": (23.18, 75.79), "Bhopal": (23.26, 77.41), "Nagpur": (21.15, 79.09),
+    "Aurangabad": (19.88, 75.34), "Pune": (18.52, 73.86), "Goa": (15.49, 73.83),
+}
+
+
+def route(*names):
+    return [[f"{name},IN", *TOWNS[name]] for name in names]
+
+
+def road_trip(message="Indore to Goa road trip", days=0, stops=("Indore", "Ujjain", "Bhopal", "Nagpur", "Aurangabad", "Goa")):
+    return plan_road(route(*stops), "Indore", message, days, "INR", 1)
+
+
+def test_a_road_trip_goes_where_the_user_asked_without_detours():
+    road, _ = road_trip()
+    assert road["cities"] == ["Aurangabad,IN", "Goa,IN"] and road["end"] == "Goa"
+    assert [(leg["from"], leg["to"]) for leg in road["legs"]] == [
+        ("Indore", "Aurangabad"), ("Aurangabad", "Goa"), ("Goa", "Aurangabad"), ("Aurangabad", "Indore")]
+    assert len(road["nights"]) == road["days"] - 1
+    assert len({round(leg["fare"] / leg["km"], 1) for leg in road["legs"]}) == 1
+
+
+def test_places_that_the_user_names_stay_in_the_road_trip():
+    road, _ = road_trip("Road trip from Indore: Ujjain, Bhopal, Nagpur", stops=("Indore", "Ujjain", "Bhopal", "Nagpur"))
+    assert road["nights"][:2] == ["Ujjain", "Ujjain"] or road["nights"][:2] == ["Ujjain", "Bhopal"]
+    assert {"Ujjain", "Bhopal", "Nagpur"} <= set(road["nights"])
+
+
+def test_a_road_trip_that_is_too_short_says_so():
+    road, _ = road_trip(days=3)
+    assert road["days"] == 4 and road["wanted"] == 3
+    assert "at least 4 days, and you asked for 1" in road_trip(days=1)[1]
+    assert "more than 14 hours" in road_trip(stops=("Indore", "Goa"))[1]
+    assert plan_road(None, "Indore", "road trip", 0, "INR", 1) == (None, "")
+    assert plan_road([["Goa"], "x", ["Goa,IN", "a", 1]], "Indore", "road trip", 0, "INR", 1) == (None, "")
+
+
+def test_a_car_with_a_driver_costs_more():
+    assert road_trip()[0]["own"] and not road_trip("Indore to Goa road trip with a driver")[0]["own"]
+    assert road_trip("Indore to Goa road trip with a driver")[0]["rate"] > road_trip()[0]["rate"]
+
+
+def test_the_app_writes_the_drives():
+    road, _ = road_trip(days=4)
+    text = city_day(1, "Indore → Ujjian", ("10:00", "Drive Indore → Aurangabad – private car", 70), ("12:00", "Ellora Caves", 40), SLEEP)
+    text += city_day(2, "Goa", ("19:00", "Dinner at Wharf", 800), SLEEP) + city_day(3, "Goa", ("10:00", "Beach", 0), SLEEP)
+    text += city_day(4, "Goa", ("10:00", "Beach", 0), ("21:00", "RETURN FLIGHT: Goa to Indore", 0))
+    text = road_days(text, road)
+    assert text.count("| Drive ") == 4 and "FLIGHT" not in text and "Ujjian" not in text
+    assert "Day 1 – Indore → Aurangabad" in text and "Day 4 – Aurangabad → Indore – Drive home" in text
+    ellora = next(line for line in text.split("\n") if "Ellora" in line)
+    assert ellora > "| 15:30"
+
+
+def test_the_budget_line_says_what_the_car_costs():
+    road, _ = road_trip()
+    hotels = [{"city": "Goa", "rate": 900}, {"city": "Aurangabad", "rate": 1200}]
+    text = city_day(1, "Goa", ("08:00", "Drive Indore → Aurangabad (about 420 km)", 3500), ("12:00", "Drive to Fort", 100))
+    assert "INR 3,600 of the total" in road_budget(road, text, hotels, 20000, "INR")
+    assert "is not enough" in road_budget(road, text, hotels, 20000, "INR")
+    assert "a day for food" in road_budget(road, text, hotels, 60000, "INR")
+    assert "a day" not in road_budget(road, text, hotels, None, "INR")
+
+
+def test_a_road_trip_from_request_to_answer(jaipur, serpapi, replies):
+    replies["JSON"][:] = [json.dumps(jaipur | {
+        "request": "Indore to Goa road trip under 20k", "city": "Ujjain,IN", "days": 0, "from_city": "Indore,IN",
+        "cities": ["Ujjain,IN", "Bhopal,IN", "Nagpur,IN"], "route": route("Indore", "Ujjain", "Bhopal", "Nagpur", "Aurangabad", "Goa"),
+    })]
+    state = plan("indore to goa road trip under 20k")
+    answer = state["answer"]
+    assert state["cities"] == ["Ahmednagar,IN", "Goa,IN"] and state["days"] == 6
+    assert "**By car**" in answer and "**Car:**" in answer and "airport" not in answer.lower()
+    assert "FLIGHT" not in state["itinerary"].upper()
+    assert not [s for s in serpapi if s["engine"] == "google_flights"]
+
+
+def test_a_hotel_with_a_station_in_its_name_is_no_ride():
+    text = goa_day(("10:00", "Fort Aguada", 0), ("22:00", "Hotel night: Townhouse Bus Terminal", 1804))
+    assert "Hotel night: Townhouse Bus Terminal | 1804 |" in follow(text, SPOTS, INN, ["Goa,IN"], road=8.4)
+
+
+def test_real_positions_replace_the_models():
+    wrong = [["Indore,IN", 22.2, 76.8], ["Goa,IN", 15.49, 73.83], ["Paris,FR", 33.66, -95.55]]
+    found = {"Indore,IN": [22.72, 75.83], "Paris,FR": [48.85, 2.35]}
+    # A town of the same name far away is not the one that is meant.
+    assert real_places(wrong, found) == [["Indore,IN", 22.72, 75.83], wrong[1], wrong[2]]
+
+
+def test_a_long_way_round_is_not_an_easy_road_trip():
+    points = {"Indore": (22.72, 75.83), "Nagpur": (21.15, 79.1), "Hyderabad": (17.38, 78.47), "Goa": (15.33, 74.08)}
+    round_about, _ = plan_road([[f"{n},IN", *at] for n, at in points.items()], "Indore", "Indore to Goa road trip", 0, "INR", 1)
+    assert round_about and not is_easy(round_about)  # better than no trip, but other towns are asked for
+    assert read_towns("1. Dhule,IN\nPune, IN - big\n- Kolhapur,IN\nnothing") == ["Dhule,IN", "Pune, IN", "Kolhapur,IN"]
+    assert asked_for("Indore", "road trip from Indore to Goa") == "Goa" and not asked_for("Indore", "Indore to see forts")
+
+
+def test_better_towns_and_a_forgotten_destination(jaipur, replies, monkeypatch):
+    real = {"Indore,IN": [22.72, 75.83], "Goa,IN": [15.33, 74.08], "Ahmednagar,IN": [19.08, 74.73]}
+
+    async def locate(cities):
+        return {c: real[c] for c in cities if c in real}
+
+    monkeypatch.setattr(tools, "locate", locate)
+    replies["JSON"][:] = [json.dumps(jaipur | {
+        "request": "Road trip from Indore to Goa", "city": "Nagpur,IN", "days": 0, "from_city": "Indore,IN",
+        "cities": ["Bhopal,IN", "Nagpur,IN"], "route": route("Indore", "Bhopal", "Nagpur"),
+    })]
+    state = plan("road trip from indore to goa")
+    assert state["cities"] == ["Ahmednagar,IN", "Goa,IN"] and state["road"]["end"] == "Goa"
+
+
+def test_the_night_market_is_found_in_other_words():
+    assert open_on("Night market at Arpora (shopping)") == {5}
+    text = market_trip("Beach", "Night market at Arpora", "Fort")
+    text = text.replace("| 10:00 | Night market", "| 09:30 | Drive from the hotel | 50 |\n| 10:00 | Night market")
+    left = market_days(text, ["Goa,IN"], date(2027, 1, 27))
+    assert "Arpora" not in left and "Drive from the hotel" not in left
+
+
+def test_a_fort_is_not_visited_at_night():
+    rows = second(follow(goa_day(
+        ("19:30", "Public transport to Fort Aguada", 70), ("20:05", "Visit Fort Aguada", 50), ("20:45", "Dinner at a local restaurant", 700),
+        ("22:00", "Public transport back to hotel", 70), ("22:30", "Hotel night: Sea Inn", 967),
+    ), SPOTS, INN, ["Goa,IN"]))
+    assert "Aguada" not in rows and "Dinner" in rows
+    assert "Sunset at Chapora Fort" in second(follow(goa_day(("18:00", "Sunset at Chapora Fort", 0), SLEEP), SPOTS, INN, ["Goa,IN"]))
+
+
+def test_after_a_long_drive_there_is_only_dinner():
+    road, _ = road_trip(days=4)
+    text = city_day(1, "Aurangabad", ("16:00", "Caves", 40), SLEEP)
+    text += city_day(2, "Goa", ("20:00", "Drive to Calangute Beach", 70), ("20:45", "Dinner at a shack", 700), ("23:30", "Hotel night: x", 9))
+    text += city_day(3, "Aurangabad", SLEEP) + city_day(4, "Indore", ("10:00", "Rest", 0))
+    second_day = re.split(r"(?m)^(?=\W*Day \d+ )", road_days(text, road))[2]
+    assert "Calangute" not in second_day and "Dinner near the hotel | 700 |" in second_day and "Breakfast at hotel" in second_day
+
+
+def test_a_road_trip_needs_no_scooter():
+    road, _ = road_trip(days=6)
+    day_two = city_day(3, "Goa", ("09:00", "Rent a scooter", 400), ("09:30", "Scooter to Fort Aguada", 0), SLEEP)
+    text = city_day(1, "Goa", SLEEP) + city_day(2, "Goa", SLEEP) + day_two
+    text = road_days(text, road)
+    assert "cooter" not in text and "Drive to Fort Aguada" in text
+
+
+def test_small_faults_from_older_trips():
+    assert "Free" in label_free("| 18:00 | Evening relaxation at Marine Drive Raipur | 0 |")
+    assert read_cost("0 (already covered)", "INR") == 0 and read_cost("120 (each)", "INR") is None
+    # No lunch before the plane has landed.
+    text = city_day(1, "Goa", ("13:10", "Taxi from the airport (GOI) to the city", 900), ("15:00", "Check-in at hotel", 0), SLEEP)
+    assert "Lunch" not in add_meals(text + city_day(2, "Goa", ("09:00", "Beach", 0)), ["Goa,IN"], 1, INN).split("**Day 2")[0]
+    rows = second(follow(goa_day(
+        ("09:00", "Rent a scooter", 400), ("09:30", "Scooter / public transport to Old Mill", 0), ("10:00", "Old Mill", 50), SLEEP,
+    ), {}, INN, ["Goa,IN"]))
+    assert "Scooter to Old Mill" in rows and "public transport" not in rows
+    rows = second(follow(goa_day(
+        ("09:00", "Train: Goa to Mapusa", 70), ("11:20", "Public transport to Mapusa Market", 70), ("12:00", "Mapusa Market", 0), SLEEP,
+    ), {}, INN, ["Goa,IN", "Mapusa,IN"]))
+    assert "Walk to Mapusa Market | Free |" in rows or "Walk to Mapusa Market | 0 |" in rows
+
+
+def test_towns_on_the_way():
+    towns = [t[0] for t in towns_between(["Indore,IN", 22.72, 75.86], ["Goa,IN", 15.33, 74.08])]
+    assert towns.index("Dhule,IN") < towns.index("Ahmednagar,IN") < towns.index("Kolhapur,IN")
+    assert not {"Indore,IN", "Nagpur,IN", "Hyderabad,IN"} & set(towns)
+
+
+def test_no_drive_home_to_freshen_up_before_a_dinner_on_the_way():
+    places = SPOTS | {"Palolem Beach": [[15.01, 74.02]], "Margao": [[15.27, 73.96]]}
+    rows = second(follow(goa_day(
+        ("10:00", "Palolem Beach", 0), ("18:00", "Return to hotel by public transport, freshen up", 70),
+        ("19:30", "Dinner at a local restaurant in Margao", 900), ("21:00", "Public transport back to hotel", 70), SLEEP,
+    ), places, INN, ["Goa,IN"], road=8.4))
+    assert rows.count("back to hotel") + rows.count("Return to hotel") == 1 and "Drive to Margao" in rows
+
+
+
+def test_the_first_night_is_charged_once():
+    row = ("14:00", "Check-in at The Park, Calangute (room ₹4500)", 4500)
+    text = city_day(1, "Goa", row, ("22:00", "Hotel night: The Park", 4500)) + city_day(2, "Goa", ("10:00", "Pack", 0))
+    fixed = live.apply_hotels(text, [])
+    assert "Check-in at The Park, Calangute | 0 |" in fixed and "Hotel night: The Park | 4500 |" in fixed
+    alone = city_day(1, "Goa", row, ("22:00", "Hotel night: The Park", 0)) + city_day(2, "Goa", ("10:00", "Pack", 0))
+    assert "| 4500 |" in live.apply_hotels(alone, [])  # else nobody would pay for it
+
+
+def test_a_stop_to_look_at_a_sight_stays():
+    rows = second(follow(goa_day(
+        ("09:30", "Auto-rickshaw to Chapora Fort (view from outside)", 300), ("11:00", "Fort Aguada", 0), SLEEP), SPOTS, INN, ["Goa,IN"]))
+    assert "Chapora Fort (view from outside)" in rows
+
+
+# ---------- Faults of a real 5-day Dubai plan ----------
+
+
+def test_the_currency_is_the_travellers_unless_they_name_one():
+    assert trip_money("AED", "Delhi,IN", "Plan a 5 days Dubai trip from Delhi") == "INR"
+    assert trip_money("AED", "Delhi,IN", "5 days in Dubai under 4000 aed") == "AED"
+    assert trip_money("USD", "Delhi,IN", "5 days in Dubai for 900 dollars") == "USD"
+    assert trip_money("EUR", "Paris,FR", "5 days in Dubai") == "EUR"
+    assert trip_money("AED", "", "5 days in Dubai") == "AED"
+
+
+def test_live_prices_are_converted_to_the_currency_of_the_table():
+    assert live.exchange("INR", "INR") == live.exchange("", "INR") == live.exchange("XXX", "INR") == 1
+    assert round(1567 * live.exchange("AED", "INR")) == 37574
+
+
+def test_a_plan_in_another_currency_than_the_searches_adds_up():
+    text = city_day(1, "Dubai", ("19:00", "OUTBOUND FLIGHT: Delhi to Dubai", 9), ("22:00", "Hotel night: Tamr Inn", 9))
+    text += city_day(2, "Dubai", ("11:25", "RETURN FLIGHT: Dubai to Delhi", 0))
+    state = dict(
+        itinerary=text, trip_request="Dubai", home="Delhi", cities=["Dubai,AE"], days=2, adults=1,
+        landing_shifts=[145, 310], land=None, road=None, airports={"delhi": "DEL", "dubai": "DXB"}, airport_ride=0,
+        connecting={}, domestic=False, start_date="", currency="AED", places={},
+        live_flight={
+            "price": 1567, "return_from": "Dubai", "out": {"time": "19:00", "to": "DXB", "to_name": "DXB"},
+            "back": {"time": "11:25", "from": "DXB", "from_name": "DXB"},
+        },
+        live_hotels=[{"name": "Tamr Inn", "city": "Dubai", "rate": 235, "airports": {}}],
+    )
+    done = asyncio.run(corrected(SimpleNamespace(state=state), False))
+    assert "| 37574 |" in done and "Tamr Inn | 5635 |" in done
+    assert state["live_hotels"][0]["rate"] == 235  # the second pass converts it again
+
+
+SAFARI_DAY = (
+    ("09:00", "Breakfast at hotel", 440), ("10:30", "Public transport to desert pickup point (30 km)", 176),
+    ("12:00", "Desert Safari (dune bashing, BBQ dinner, show)", 8500), ("18:00", "Return by public transport to hotel", 176),
+    ("20:00", "Light snack at hotel lounge", 0), ("22:00", "Hotel night: Tamr Inn", 235),
+)
+
+
+def test_a_desert_safari_is_in_the_evening_with_nothing_inside_it():
+    text = tour_hours(city_day(2, "Dubai", *SAFARI_DAY), ["Dubai,AE"])
+    text = follow(price_rides(add_meals(text, ["Dubai,AE"], 1, []), ["Dubai,AE"]), {}, [], ["Dubai,AE"])
+    assert [line[2:7] for line in text.split("\n") if line[2:3].isdigit()] == ["09:00", "12:30", "15:00", "21:00", "22:00"]
+    assert "Public transport" not in text and "snack" not in text and "| 12:30 | Lunch" in text
+
+
+def test_a_sight_before_the_safari_gets_a_ride_back_and_a_morning_safari_stays():
+    sight = ("10:30", "Visit Dubai Frame", 1200)
+    text = tour_hours(city_day(2, "Dubai", SAFARI_DAY[0], sight, *SAFARI_DAY[2:]), ["Dubai,AE"])
+    assert "| 14:15 | Public transport back to hotel" in text
+    early = city_day(2, "Dubai", ("06:00", "Morning desert safari", 5000), SAFARI_DAY[-1])
+    assert tour_hours(early, ["Dubai,AE"]) == early
+
+
+def test_afternoon_tea_is_not_in_the_morning():
+    text = tour_hours(city_day(
+        3, "Dubai", ("09:30", "Public transport to Burj Al Arab", 462), ("10:30", "Visit **Burj Al Arab** (Afternoon tea)", 7500),
+        ("13:00", "Lunch at **Shakespeare and Co**", 900), ("15:00", "Relax at **Jumeirah Beach**", 0), SAFARI_DAY[-1],
+    ), ["Dubai,AE"])
+    assert "| 10:30 | Relax at" in text and "| 15:00 | Visit **Burj" in text and "Public transport" not in text
+
+
+def test_a_far_too_high_meal_estimate_is_capped():
+    text = city_day(2, "Dubai", ("13:00", "Lunch at **Al Mandi** (about AED 140)", "3,080"), SAFARI_DAY[-1])
+    assert "Lunch at **Al Mandi** | 2112 |" in add_meals(text, ["Dubai,AE"], 1, [])
+    assert "3,080" in add_meals(text, ["Dubai,AE"], 1, [], luxury=True)
+
+
+def test_the_weather_says_when_it_is_not_for_the_trip(replies):
+    assert "This is the forecast for the coming days" in plan("3 days in Dubai")["weather_results"]
+
+
+def test_read_budget_in_thousands_written_out():
+    assert read_budget("7 days road trip from indore to goa under 20 thousands") == 20000
+    assert read_budget("Goa in 15 thousand budget") == 15000
+
+
+def test_on_a_budget_meals_cost_what_is_usual_there():
+    text = goa_day(("12:30", "Lunch in Candolim", 1200), ("19:00", "Dinner in Baga", 1500), SLEEP)
+    assert "| Lunch in Candolim | 1200 |" in add_meals(text, GOA, 1, INN)
+    tight = add_meals(text, GOA, 1, INN, tight=True)
+    assert "| Lunch in Candolim | 282 |" in tight and "| Dinner in Baga | 422 |" in tight
+    assert "| Lunch in Candolim | 1200 |" in add_meals(text, GOA, 1, INN, luxury=True)
+
+
+def test_no_night_drive_to_a_far_place_for_a_stroll():
+    places = {"Palolem Beach": [[15.01, 73.98]], "Baga Beach": [[15.556, 73.752]]}
+    inn = [INN[0] | {"at": [15.60, 73.75]}]
+    text = goa_day(
+        ("14:00", "Fort", 200), ("17:00", "Relax at hotel pool", 0), ("19:30", "Dinner at a local restaurant in Palolem", 400),
+        ("21:30", "Evening walk on Palolem Beach", 0), SLEEP,
+    )
+    fixed = stay_near(text, places, inn)
+    assert "Palolem" not in fixed and "| Dinner near the hotel | 400 |" in fixed
+    near = text.replace("Palolem", "Baga")
+    assert stay_near(near, places, inn) == near
+    all_day = text.replace("Relax at hotel pool", "Sunset at Palolem Beach")  # already there
+    assert stay_near(all_day, places, inn) == all_day
+
+
+def test_the_home_city_of_a_road_trip_does_not_raise_the_price_level():
+    from musafir.rides import level
+    assert level(["Goa,IN", "Indore"]) == 0.4 and level(["Tokyo,JP", "Delhi"]) == 1
+
+
+ROAD_DAY = (
+    ("08:00", "Breakfast at hotel", 0), ("09:30", "Taxi to Palolem Beach", 250), ("10:00", "Beach relaxation", 500),
+    ("12:30", "Lunch at a restaurant in Palolem", 350), ("17:00", "Return to hotel by taxi", 250),
+    ("18:30", "Dinner at a restaurant in Margao", 400), SLEEP,
+)
+
+
+def test_on_a_tight_road_trip_no_day_goes_far_from_the_hotel():
+    places = {"Palolem Beach": [[14.98, 73.999]], "Fort Aguada": [[15.586, 73.750]]}
+    text = goa_day(*ROAD_DAY)
+    fixed = stay_near(text, places, INN, ["Goa,IN"], "Indore to Goa road trip", True)
+    day = second(fixed)
+    assert "Palolem" not in day and "Margao" not in day and "Beach relaxation" not in day
+    assert "| 10:00 | Free time near the hotel | 0 |" in day and "| Dinner near the hotel | 400 |" in day
+    for kept in (stay_near(text, places, INN, ["Goa,IN"], "Indore to Palolem road trip", True),
+                 stay_near(text, places, INN, ["Goa,IN"], "Indore to Goa road trip", False)):
+        assert kept == text
+
+
+def test_no_desert_safari_where_there_is_no_desert():
+    text = goa_day(
+        ("16:30", "Prepare for desert\u2011style sunset safari (pick-up from hotel)", 0),
+        ("21:00", "Return from safari to hotel (included)", 0), SLEEP,
+    ).replace("Day 2 – Goa", "Day 2 – Goa – Cultural Day & Sunset Safari")
+    fixed = stay_near(text, {}, INN, ["Goa,IN"])
+    assert "afari" not in fixed and "Cultural Day" in fixed
+    assert "| 16:30 | Free time near the hotel | 0 |" in fixed  # no hole in the day
+    assert "afari" in stay_near(text, {}, INN, ["Dubai,AE"])
+
+
+def test_a_trip_by_car_is_not_told_to_take_the_bus():
+    summary = "- Choose public bus links from Indore; leave early.\n- Carry water. Take the train back.\n- Pack light."
+    assert drop_pass_advice(summary, by_car=True) == "- Pack light."
+    assert drop_pass_advice(summary) == summary
+
+
+def test_a_day_of_long_driving_promises_nothing_it_dropped():
+    road, _ = road_trip(days=6)
+    road["legs"][0]["minutes"] = 600
+    text = city_day(1, "Goa", SLEEP) + city_day(2, "Goa", SLEEP)
+    text = road_days(text.replace("Day 1 – Goa", "Day 1 – Goa – Arrival & Night Market"), road)
+    assert "Long drive" in text  # ten hours
+    assert "Night Market" not in text and "Long drive" in text.split("\n")[0]
+
+
+def test_breakfast_before_a_drive_is_where_you_woke():
+    road, _ = road_trip(days=6)
+    days = city_day(1, "Goa", SLEEP) + "".join(city_day(n, "Goa", SLEEP) for n in range(2, 6))
+    text = road_days(days + city_day(6, "Indore", ("08:00", "Breakfast at a local café in Indore", 300)), road)
+    assert "café in Indore" not in text and "Breakfast at hotel" in text.split("Day 6")[1]
+
+
+def test_a_day_trip_to_an_unlisted_place_still_has_rides_both_ways():
+    text = goa_day(
+        ("08:00", "Breakfast at hotel", 0), ("10:00", "Day trip to Old Goa – Basilica", 0),
+        ("13:00", "Lunch at a restaurant", 300), ("15:00", "Return to hotel, rest", 0), SLEEP,
+    )
+    day = second(follow(text, {}, INN, ["Goa,IN"], 1, False, 8.0))
+    assert "Drive to Old Goa | 160 |" in day and "Drive back to hotel | 160 |" in day and "Walk" not in day
+
+
+def test_a_trip_of_its_own_is_not_merged_with_the_last_one(replies):
+    plan("Plan a 7 days Thailand trip from Delhi", "Plan a road trip from indore to goa. make it cheaper as it possible")
+    second_reading = [p for p in replies["prompts"] if "New message:\nPlan a road trip" in p][0]
+    assert "Thailand" not in second_reading
+
+
+@pytest.mark.parametrize("message", ["make it cheaper", "add two days", "plan the same trip from Delhi to Dubai by train"])
+def test_a_change_to_the_trip_still_sees_it(replies, message):
+    plan("3 days in Dubai", message)
+    assert "3 day Dubai trip" in [p for p in replies["prompts"] if f"New message:\n{message}" in p][0]
+
+
+def test_tuk_tuk_and_songthaew_are_rides():
+    from musafir.checker import RIDE
+    from musafir.rides import city_ride
+    for text in ("Tuk\u2011tuk to Chiang Mai Zoo (round-trip)", "Songthaew to Doi Suthep (round-trip)"):
+        assert RIDE.match(text) and city_ride(text)
+
+
+@pytest.mark.parametrize("asked, tight", [("road trip, make it cheaper as possible", True), ("goa under 20k", True), ("goa trip", False)])
+def test_asking_for_cheap_counts_as_a_tight_budget(asked, tight):
+    from musafir.agent import on_a_budget
+    assert on_a_budget(asked) == tight
+
+
+def test_a_road_trip_with_no_route_from_the_model_still_drives(jaipur, replies, monkeypatch):
+    real = {"Indore,IN": [22.72, 75.83], "Goa,IN": [15.33, 74.08]}
+
+    async def locate(cities):
+        return {c: real[c] for c in cities if c in real}
+
+    monkeypatch.setattr(tools, "locate", locate)
+    replies["JSON"][:] = [json.dumps(jaipur | {
+        "request": "Road trip from Indore to Goa", "city": "Goa,IN", "days": 0, "from_city": "Indore,IN",
+        "cities": ["Goa,IN"], "route": [], "by_land": None,
+    })]
+    state = plan("plan a road trip from indore to goa. make it cheaper as possible as")
+    assert state["road"] and state["road"]["end"] == "Goa"
+
+
+def test_the_ride_home_comes_before_the_free_time_at_the_hotel():
+    text = goa_day(("13:00", "Public transport to Fort Aguada", 70), ("13:30", "Visit Fort Aguada", 0),
+                   ("15:00", "Free time near the hotel", 0), ("19:00", "Dinner at a local restaurant nearby", 400),
+                   ("21:00", "Taxi back to hotel", 700), SLEEP)
+    day = second(follow(text, SPOTS, INN, GOA))
+    assert day.index("back to hotel") < day.index("Free time") and day.count("back to hotel") == 1
+
+
+def test_afternoon_tea_is_not_before_lunch():
+    text = tour_hours(city_day(3, "Goa", ("13:00", "Afternoon tea at a beach cafe", 150),
+                               ("14:00", "Lunch at a local shack", 282), SAFARI_DAY[-1]), ["Goa,IN"])
+    assert "| 13:00 | Lunch" in text and "| 14:00 | Afternoon tea" in text
+
+
+def test_a_hotel_name_has_no_advert_and_no_second_city():
+    from datetime import date
+    assert live.short_name("Hotel Prabha Palace | Good Quality food | Lodging |") == "Hotel Prabha Palace"
+    hotel = {"name": "Lemon Tree Hotel Candolim, Goa", "city": "Goa", "rate": 4317, "rating": 4.1}
+    assert "Candolim, Goa**: INR" in live.hotel_section([hotel], "INR", date(2027, 1, 28), date(2027, 2, 1))
+
+
+@pytest.mark.parametrize("message, days", [
+    ("road trip from indore to goa. make it cheaper", 6), ("5 days road trip from indore to goa", 5),
+])
+def test_the_model_does_not_choose_how_long_a_road_trip_is(jaipur, replies, monkeypatch, message, days):
+    real = {"Indore,IN": [22.72, 75.83], "Goa,IN": [15.33, 74.08]}
+
+    async def locate(cities):
+        return {c: real[c] for c in cities if c in real}
+
+    monkeypatch.setattr(tools, "locate", locate)
+    replies["JSON"][:] = [json.dumps(jaipur | {
+        "request": message, "city": "Goa,IN", "days": 5, "from_city": "Indore,IN",
+        "cities": ["Goa,IN"], "route": [], "by_land": None,
+    })]
+    assert plan(message)["days"] == days
+
+
+def test_the_same_cafe_is_not_driven_to_twice():
+    tea = (("13:15", "Drive to Cafe Coffee Day, Panaji", 105), ("13:45", "Afternoon tea - Cafe Coffee Day, Panaji", 150))
+    text = tour_hours(city_day(3, "Goa", *tea, SAFARI_DAY[-1]) + city_day(4, "Goa", *tea, SAFARI_DAY[-1]), ["Goa,IN"])
+    assert text.count("Drive to Cafe") == 1 and text.count("Afternoon tea") == 1
+
+
+def test_an_indian_cathedral_has_no_entry_fee():
+    text = tour_hours(city_day(4, "Goa", ("09:00", "Basilica of Bom Jesus (entry)", 30),
+                               ("11:00", "Basilica museum ticket", 50), SAFARI_DAY[-1]), ["Goa,IN"])
+    assert "| 09:00 | Basilica of Bom Jesus | Free |" in text and "museum ticket | 50" in text

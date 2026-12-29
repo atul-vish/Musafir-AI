@@ -1,0 +1,76 @@
+{
+ "trip_request": "Plan a 2 days Dubai trip from Delhi",
+ "user_message": "make it 2 days",
+ "home": "Delhi",
+ "cities": [
+  "Dubai,AE"
+ ],
+ "days": 2,
+ "adults": 1,
+ "currency": "INR",
+ "start_date": "",
+ "domestic": false,
+ "airports": {
+  "delhi": "DEL",
+  "dubai": "DXB"
+ },
+ "landing_shifts": [
+  165,
+  310
+ ],
+ "connecting": {},
+ "live_flight": {
+  "out": {
+   "to": "DXB",
+   "date": "27 Jan 2027",
+   "from": "DEL",
+   "time": "19:05",
+   "shift": 165,
+   "stops": [],
+   "numbers": "6E 1479",
+   "airlines": "IndiGo",
+   "duration": 255
+  },
+  "back": {
+   "to": "DEL",
+   "date": "28 Jan 2027",
+   "from": "DXB",
+   "time": "11:25",
+   "shift": 310,
+   "stops": [],
+   "numbers": "6E 1462",
+   "airlines": "IndiGo",
+   "duration": 220
+  },
+  "price": 40979,
+  "adults": 1,
+  "currency": "INR",
+  "return_from": "Dubai"
+ },
+ "live_hotels": [
+  {
+   "city": "Dubai",
+   "name": "Heartland Hostel Dubai",
+   "rate": 1423,
+   "rating": 4
+  },
+  {
+   "city": "Dubai",
+   "name": "Travelers Dubai Marina Hostel",
+   "rate": 2036,
+   "rating": 4.7
+  },
+  {
+   "city": "Dubai",
+   "name": "Alphatel Hostel - Dubai World Trade Centre",
+   "rate": 3113,
+   "rating": 4.3
+  }
+ ],
+ "summary": "**Trip Summary**  \nA swift 2‑day adventure in Dubai: Day 1 is dedicated to arrival and vibrant nightlife, while Day 2 showcases the city’s iconic landmarks and cultural highlights. The itinerary balances relaxation with exploration, ensuring you experience Dubai’s modern charm and timeless attractions.\n\n**Final Recommendations**  \n- Arrive in the late afternoon to sync with evening events.  \n- Dress in light, breathable fabrics for daytime heat.  \n- Bring comfortable walking shoes for extensive sightseeing.  \n- Keep a small portable umbrella or rain poncho for scattered clouds.",
+ "flight_results": "**Google Flights, checked 28 Dec 2026:** INR 40,979 round trip for 1 adult.\n\nDelhi to Dubai: 4 h 15 min, non-stop\n- 27 Jan 2027, IndiGo (6E 1479)\n- Leaves DEL at 19:05, lands DXB at 21:50, local times\n\nDubai to Delhi: 3 h 40 min, non-stop\n- 28 Jan 2027, IndiGo (6E 1462)\n- Leaves DXB at 11:25, lands DEL at 16:35, local times\n\nNo travel dates were given, so these assume the dates above.\n\n**Time difference:** the time in Dubai is 1 h 30 min behind the departure city.",
+ "hotel_results": "**Google Hotels, checked 28 Dec 2026**, rates for 27 Jan to 28 Jan 2027:\n\n- **Heartland Hostel Dubai**, Dubai: INR 1,423 per night, rated 4\n- **Travelers Dubai Marina Hostel**, Dubai: INR 2,036 per night, rated 4.7\n- **Alphatel Hostel - Dubai World Trade Centre**, Dubai: INR 3,113 per night, rated 4.3",
+ "weather_results": "### 🌤️ Weather in Dubai\n\n**Current:** 🌡️ 24.9°C | ☁️ Clear Sky\n\n**Recommendation:** 😎 Clear skies — great for exploring!\n\n### 📅 Upcoming Forecast\n\n**Day 1 — 2026-12-28 at 4:00 PM**  \n🌡️ **24.63°C** | ☁️ **Scattered Clouds**  \n💡 ☁️ Nice conditions for sightseeing.\n\n**Day 2 — 2026-12-29 at 1:00 PM**  \n🌡️ **21.25°C** | ☁️ **Broken Clouds**  \n💡 ☁️ Nice conditions for sightseeing.",
+ "itinerary": "**Day 1 – Dubai – Arrival & Nightlife**\n\n| Time | Activity | Cost (INR) |\n|------|----------|------------|\n| 19:05 | Flight: Delhi to Dubai, lands at 21:50 local time | 40979 |\n| 22:50 | Metro from the airport (DXB) to the city | 180 |\n| 23:35 | Check‑in at hotel | Included |\n| 23:35 | Taxi from the hotel | 704 |\n| 23:50 | Late‑night stroll at Dubai Creek (free walk) | Free |\n| 23:59 | Taxi back to hotel | 200 |\n| 23:59 | Hotel night: Travelers Dubai Marina Hostel | 2036 |\n| **Day 1 total** | | **INR 44,099** |\n\n**Day 2 – Dubai – City Highlights**\n\n| Time | Activity | Cost (INR) |\n|------|----------|------------|\n| 07:00 | Breakfast at hotel (self‑catered) | Included |\n| 07:25 | Check‑out | Included |\n| 07:40 | Metro to the airport (DXB) | 180 |\n| 11:25 | Flight: Dubai to Delhi, lands at 16:35 local time | Included |\n| **Day 2 total** | | **INR 180** |\n\n**Trip total: INR 44,279** (days: 2, hotel nights: 1)",
+ "made": "2026-12-28"
+}

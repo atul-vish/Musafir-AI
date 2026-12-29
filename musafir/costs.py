@@ -15,7 +15,7 @@ TOTAL = re.compile(
 
 def read_cost(cell: str, currency: str) -> float | None:
     """The cell's amount, or None if it is not one clear amount."""
-    if re.match(r"([-–—]*|n/a|(free|included)\b.*)$", cell, re.I):
+    if re.match(r"([-–—]*|n/a|(free|included)\b.*|0\s*\(.*\))$", cell, re.I):
         return 0
     for unit in (currency, SYMBOLS.get(currency)):
         cell = cell.replace(unit or "", "")

@@ -1,0 +1,297 @@
+{
+ "trip_request": "Plan a complete 7 days goa trip from indore",
+ "user_message": "Plan a complete 7 days goa trip from indore",
+ "home": "Indore",
+ "cities": [
+  "Goa,IN"
+ ],
+ "days": 7,
+ "adults": 1,
+ "currency": "INR",
+ "start_date": "",
+ "domestic": true,
+ "asked_mode": "",
+ "airports": {
+  "goa": "GOI",
+  "indore": "IDR"
+ },
+ "airport_ride": 30,
+ "landing_shifts": [
+  95,
+  225
+ ],
+ "connecting": {},
+ "live_flight": {
+  "out": {
+   "to": "GOI",
+   "date": "27 Jan 2027",
+   "from": "IDR",
+   "time": "17:25",
+   "shift": 95,
+   "stops": [],
+   "numbers": "6E 885",
+   "to_name": "Goa Dabolim International Airport",
+   "airlines": "IndiGo",
+   "duration": 95,
+   "from_name": "Devi Ahilyabai Holkar International Airport, Indore"
+  },
+  "back": {
+   "to": "IDR",
+   "date": "02 Feb 2027",
+   "from": "GOI",
+   "time": "19:15",
+   "shift": 225,
+   "stops": [
+    "BOM"
+   ],
+   "numbers": "6E 6065, 6E 2135",
+   "to_name": "Devi Ahilyabai Holkar International Airport, Indore",
+   "airlines": "IndiGo",
+   "duration": 225,
+   "from_name": "Goa Dabolim International Airport"
+  },
+  "price": 12084,
+  "adults": 1,
+  "currency": "INR",
+  "return_from": "Goa"
+ },
+ "live_hotels": [
+  {
+   "at": [
+    15.602938300000002,
+    73.7498425
+   ],
+   "city": "Goa",
+   "name": "Moustache Goa Luxuria",
+   "rate": 889,
+   "rating": 4.4,
+   "shared": false,
+   "airports": {
+    "Goa Dabolim International Airport": {
+     "taxi": 75,
+     "public": 156
+    }
+   },
+   "breakfast": false
+  },
+  {
+   "at": [
+    15.540663999999998,
+    73.76296099999999
+   ],
+   "city": "Goa",
+   "name": "ibis Styles Goa Calangute",
+   "rate": 3837,
+   "rating": 4.7,
+   "shared": false,
+   "airports": {
+    "Goa Dabolim International Airport": {
+     "taxi": 67,
+     "public": 142
+    }
+   },
+   "breakfast": false
+  },
+  {
+   "at": [
+    15.5171196,
+    73.76855549999999
+   ],
+   "city": "Goa",
+   "name": "Lemon Tree Hotel Candolim, Goa",
+   "rate": 4753,
+   "rating": 4.1,
+   "shared": false,
+   "airports": {
+    "Goa Dabolim International Airport": {
+     "taxi": 64,
+     "public": 137
+    }
+   },
+   "breakfast": true
+  }
+ ],
+ "land": null,
+ "places": {
+  "Fort Aguada": [
+   [
+    15.592,
+    73.751
+   ]
+  ],
+  "Anjuna Beach": [
+   [
+    15.5833,
+    73.7622
+   ]
+  ],
+  "Café Bodega": [
+   [
+    15.503,
+    73.854
+   ]
+  ],
+  "Chapora Fort": [
+   [
+    15.5952,
+    73.7654
+   ]
+  ],
+  "Miramar Beach": [
+   [
+    15.5068,
+    73.8401
+   ]
+  ],
+  "Palolem Beach": [
+   [
+    15.0116,
+    73.9451
+   ]
+  ],
+  "Vagator Beach": [
+   [
+    15.5958,
+    73.7659
+   ]
+  ],
+  "Indore Airport": [
+   [
+    22.7206,
+    75.8011
+   ]
+  ],
+  "Se Cathedral": [
+   [
+    15.5035,
+    73.8539
+   ]
+  ],
+  "Calangute Beach": [
+   [
+    15.5402,
+    73.7562
+   ]
+  ],
+  "Sinquerim Beach": [
+   [
+    15.5925,
+    73.7521
+   ]
+  ],
+  "Britto’s (Baga": [
+   [
+    15.5512,
+    73.7569
+   ]
+  ],
+  "Goa State Museum": [
+   [
+    15.4989,
+    73.8428
+   ]
+  ],
+  "Thalassa (Anjuna": [
+   [
+    15.5835,
+    73.7625
+   ]
+  ],
+  "Cabo de Rama Fort": [
+   [
+    15.0217,
+    73.9457
+   ]
+  ],
+  "Fontainhas (Panaji": [
+   [
+    15.4985,
+    73.8424
+   ]
+  ],
+  "Café Mambo (Panaji": [
+   [
+    15.4987,
+    73.8426
+   ]
+  ],
+  "Central Mall (Panaji": [
+   [
+    15.4982,
+    73.8422
+   ]
+  ],
+  "Goa Airport (Dabolim": [
+   [
+    15.3831,
+    73.8355
+   ]
+  ],
+  "Mandovi River Cruise": [
+   [
+    15.511,
+    73.842
+   ]
+  ],
+  "Basilica of Bom Bom": [
+   [
+    15.5019,
+    73.8544
+   ]
+  ],
+  "Souza‑Lobo (Sinquerim": [
+   [
+    15.5927,
+    73.7523
+   ]
+  ],
+  "Mum’s Kitchen (Old Goa": [
+   [
+    15.5025,
+    73.8535
+   ]
+  ],
+  "Shiva Valley Beach Shack": [
+   [
+    15.54,
+    73.756
+   ]
+  ],
+  "Art Resort Café (Palolem": [
+   [
+    15.0118,
+    73.9453
+   ]
+  ],
+  "Arpora Saturday Night Market": [
+   [
+    15.5645,
+    73.789
+   ]
+  ],
+  "Martin’s Corner (Calangute": [
+   [
+    15.5407,
+    73.7568
+   ]
+  ],
+  "Fisherman’s Wharf (Calangute": [
+   [
+    15.5405,
+    73.7565
+   ]
+  ],
+  "The Fisherman’s Wharf (Panaji": [
+   [
+    15.4983,
+    73.8423
+   ]
+  ]
+ },
+ "summary": "**Trip Summary**  \nEmbark on a week‑long Goa getaway from Indore, beginning with a relaxed beach arrival and ending with a leisurely morning before your return flight. The itinerary balances iconic North Goa landmarks, historic Old Goa sites, sunny South Goa shores, adventure activities, night market vibes, and cultural shopping experiences.\n\n**Final Recommendations**  \n- Start outdoor outings early (before 10 AM) to beat the midday heat.  \n- Stay hydrated and carry sunscreen; refill water bottles frequently.  \n- Pack lightweight, breathable clothing plus a modest outfit for church visits.  \n- Use reputable taxis or app‑based rides for safe, convenient transfers between sites.",
+ "flight_results": "**Google Flights, checked 28 Dec 2026:** INR 12,084 round trip for 1 adult.\n\nIndore to Goa: 1 h 35 min, non-stop\n- 27 Jan 2027, IndiGo (6E 885)\n- Leaves IDR at 17:25, lands GOI at 19:00, local times\n\nGoa to Indore: 3 h 45 min, via BOM\n- 02 Feb 2027, IndiGo (6E 6065, 6E 2135)\n- Leaves GOI at 19:15, lands IDR at 23:00, local times\n\nNo travel dates were given, so these assume the dates above.",
+ "hotel_results": "**Google Hotels, checked 28 Dec 2026**, rates for 27 Jan to 02 Feb 2027:\n\n- **Moustache Goa Luxuria**, Goa: INR 889 per night, rated 4.4\n- **ibis Styles Goa Calangute**, Goa: INR 3,837 per night, rated 4.7\n- **Lemon Tree Hotel Candolim, Goa**, Goa: INR 4,753 per night, rated 4.1",
+ "weather_results": "### 🌤️ Weather in Goa\n\n**Current:** 🌡️ 29.21°C | ☁️ Clear Sky\n\n**Recommendation:** 😎 Clear skies — great for exploring!\n\n### 📅 Upcoming Forecast\n\n**Day 1 — 2026-12-28 at 8:30 PM**  \n🌡️ **27.39°C** | ☁️ **Clear Sky**  \n💡 😎 Clear skies — great for exploring!\n\n**Day 2 — 2026-12-29 at 11:30 AM**  \n🌡️ **36.3°C** | ☁️ **Clear Sky**  \n💡 🥵 Start sightseeing early to avoid the heat.\n\n**Day 3 — 2026-12-30 at 11:30 AM**  \n🌡️ **36.67°C** | ☁️ **Broken Clouds**  \n💡 🥵 Start sightseeing early to avoid the heat.\n\n**Day 4 — 2026-12-31 at 11:30 AM**  \n🌡️ **37.3°C** | ☁️ **Scattered Clouds**  \n💡 🥵 Start sightseeing early to avoid the heat.\n\n**Day 5 — 2027-01-01 at 11:30 AM**  \n🌡️ **37.01°C** | ☁️ **Clear Sky**  \n💡 🥵 Start sightseeing early to avoid the heat.\n\n**Day 6 — 2027-01-02 at 11:30 AM**  \n🌡️ **37.2°C** | ☁️ **Clear Sky**  \n💡 🥵 Start sightseeing early to avoid the heat.",
+ "itinerary": "**Day 1 – Goa – Arrival & Beach Intro**\n\n| Time | Activity | Cost INR |\n|------|----------|----------|\n| 17:25 | Flight: Indore to Goa, lands at 19:00 local time | 12084 |\n| 20:00 | Taxi from the airport (GOI) to the city | 1540 |\n| 21:15 | Check‑in at hotel | Included |\n| 21:30 | Public transport from the hotel | 70 |\n| 21:45 | Dinner at Fisherman’s Wharf (Goan cuisine) | 1500 |\n| 22:30 | Return to hotel by auto‑rickshaw | 250 |\n| 23:00 | Hotel night: Moustache Goa Luxuria | 889 |\n| **Day 1 total** | | **INR 16,333** |\n\n**Day 2 – Goa – North Goa Sightseeing**\n\n| Time | Activity | Cost INR |\n|------|----------|----------|\n| 06:30 | Breakfast at hotel | 176 |\n| 07:00 | Public transport from the hotel | 70 |\n| 07:30 | Hire scooter for the day | 350 |\n| 08:30 | Visit Fort Aguada and lighthouse | Free |\n| 10:30 | Explore Sinquerim Beach | Free |\n| 12:30 | Lunch at Souza‑Lobo (beach shacks) | 1000 |\n| 14:00 | Tour Chapora Fort (view of Vagator) | Free |\n| 16:00 | Relax at Vagator Beach | Free |\n| 18:10 | Public transport to Anjuna Beach | 70 |\n| 18:30 | Sunset at Anjuna Beach | Free |\n| 20:00 | Dinner at Thalassa (Greek & Goan) | 1500 |\n| 21:30 | Return scooter to rental point & public transport to hotel | 70 |\n| 22:30 | Hotel night: Moustache Goa Luxuria | 889 |\n| **Day 2 total** | | **INR 4,125** |\n\n**Day 3 – Goa – Old Goa & River Cruise**\n\n| Time | Activity | Cost INR |\n|------|----------|----------|\n| 07:00 | Breakfast at hotel | 176 |\n| 08:00 | Taxi to Basilica of Bom Bom | 796 |\n| 08:45 | Visit Basilica of Bom Bom (entry free) | Free |\n| 09:30 | Explore Se Cathedral | Free |\n| 11:00 | Coffee break at Café Bodega | 400 |\n| 12:30 | Lunch at Mum’s Kitchen (traditional Goan) | 1300 |\n| 14:00 | River cruise on Mandovi (2‑hour) | 1200 |\n| 16:30 | Return public transport to hotel | 70 |\n| 17:20 | Taxi to Miramar Beach | 730 |\n| 18:00 | Evening at Miramar Beach | Free |\n| 20:00 | Dinner at Vinayak Family Restaurant (local thali) | 900 |\n| 21:30 | Public transport back to hotel | 70 |\n| 22:00 | Hotel night: Moustache Goa Luxuria | 889 |\n| **Day 3 total** | | **INR 6,531** |\n\n**Day 4 – Goa – South Goa Relaxation**\n\n| Time | Activity | Cost INR |\n|------|----------|----------|\n| 07:30 | Breakfast at hotel | 176 |\n| 08:00 | Taxi to Palolem Beach | 2548 |\n| 10:40 | Beach yoga session (guided) | 600 |\n| 11:30 | Swim & sun at Palolem | Free |\n| 13:00 | Lunch at Art Resort Café (sea view) | 1100 |\n| 15:00 | Visit Cabo de Rama Fort | Free |\n| 17:30 | Taxi back to hotel | 2532 |\n| 20:10 | Public transport from the hotel | 70 |\n| 20:40 | Dinner at Martin’s Corner (South Goa outlet) | 1300 |\n| 21:30 | Night walk on Benaulim Beach | Free |\n| 22:15 | Public transport back to hotel | 70 |\n| 22:30 | Hotel night: Moustache Goa Luxuria | 889 |\n| **Day 4 total** | | **INR 9,285** |\n\n**Day 5 – Goa – Adventure & Night Market**\n\n| Time | Activity | Cost INR |\n|------|----------|----------|\n| 07:00 | Breakfast at hotel | 176 |\n| 07:30 | Public transport from the hotel | 70 |\n| 08:00 | Scooter hire for water‑sports day | 400 |\n| 09:00 | Parasailing at Baga Beach | 1500 |\n| 11:00 | Jet‑ski ride (30 min) | 1200 |\n| 13:00 | Lunch at Britto’s (Baga) | 1300 |\n| 15:00 | Relax on Baga Beach | Free |\n| 17:30 | Return scooter | Free |\n| 18:30 | Public transport to Arpora Saturday Night Market | 70 |\n| 19:00 | Explore market, street food, live music | 800 |\n| 20:00 | Dinner at a local restaurant nearby | 1500 |\n| 22:30 | Public transport back to hotel | 70 |\n| 23:05 | Hotel night: Moustache Goa Luxuria | 889 |\n| **Day 5 total** | | **INR 7,975** |\n\n**Day 6 – Goa – Cultural Day & Shopping**\n\n| Time | Activity | Cost INR |\n|------|----------|----------|\n| 07:30 | Breakfast at hotel | 176 |\n| 08:30 | Public transport to Panaji (shared) | 70 |\n| 09:15 | Walk through Fontainhas (Latin Quarter) | Free |\n| 10:30 | Visit Goa State Museum | Free |\n| 12:00 | Coffee at Café Mambo | 350 |\n| 13:00 | Lunch at Mum’s Kitchen (Panaji) | 1300 |\n| 14:30 | Shopping at Central Mall (about INR 2,500) | 2,500 |\n| 16:30 | Return public transport to hotel | 70 |\n| 17:20 | Taxi to Miramar Beach | 730 |\n| 18:00 | Sunset at Miramar Beach | Free |\n| 20:00 | Dinner at The Fisherman’s Wharf (Panaji branch, public transport) | 70 |\n| 21:30 | Taxi back to hotel | 770 |\n| 22:30 | Hotel night: Moustache Goa Luxuria | 889 |\n| **Day 6 total** | | **INR 6,925** |\n\n**Day 7 – Goa – Last Morning & Return Flight**\n\n| Time | Activity | Cost INR |\n|------|----------|----------|\n| 07:30 | Breakfast at hotel | 176 |\n| 09:00 | Relax on hotel beach / pool (about INR 2,500) | 2,500 |\n| 11:30 | Lunch at a beach shack near the hotel (Shiva Valley) | 800 |\n| 14:00 | Spa massage at hotel (optional) | 1200 |\n| 16:00 | Taxi to the airport (GOI) | 1540 |\n| 18:00 | Dinner at the airport | 1500 |\n| 19:15 | Flight: Goa to Indore, lands at 23:00 local time | Included |\n| **Day 7 total** | | **INR 7,716** |\n\n**Trip total: INR 58,890** (days: 7, hotel nights: 6)",
+ "made": "2026-12-28"
+}

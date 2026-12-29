@@ -1,0 +1,354 @@
+{
+ "trip_request": "Plan a complete Indore to Goa road trip under 20 thousand INR, making it cheaper than the previous plan while covering major stops for overnight stays, scenic drives, and key attractions along the way.",
+ "user_message": "plan a complete indore to goa road trip under 20 thousand. make it cheaper",
+ "home": "Indore",
+ "cities": [
+  "Bhopal,IN",
+  "Nashik,IN",
+  "Pune,IN",
+  "Goa,IN"
+ ],
+ "days": 0,
+ "adults": 1,
+ "currency": "INR",
+ "start_date": "",
+ "domestic": true,
+ "asked_mode": "car",
+ "airports": {
+  "goa": "GOI",
+  "pune": "PNQ",
+  "bhopal": "BHO",
+  "indore": "IDR",
+  "nashik": "NAG"
+ },
+ "airport_ride": 0,
+ "landing_shifts": [
+  80,
+  80
+ ],
+ "connecting": {},
+ "live_flight": null,
+ "live_hotels": [
+  {
+   "at": [
+    23.2277727,
+    77.4372731
+   ],
+   "city": "Bhopal",
+   "name": "Hotel Fortune",
+   "rate": 989,
+   "rating": 4.5,
+   "shared": false,
+   "airports": {
+    "Bhopal Airport": {
+     "taxi": 35,
+     "public": 0
+    }
+   },
+   "breakfast": false
+  },
+  {
+   "at": [
+    23.270119100000002,
+    77.3307252
+   ],
+   "city": "Bhopal",
+   "name": "Mint Tree Hotel Bairagarh Bhopal",
+   "rate": 1024,
+   "rating": 4.8,
+   "shared": false,
+   "airports": {
+    "Bhopal Airport": {
+     "taxi": 21,
+     "public": 0
+    }
+   },
+   "breakfast": false
+  },
+  {
+   "at": [
+    23.186293,
+    77.4595824
+   ],
+   "city": "Bhopal",
+   "name": "Hotel Bhopal Inn by Ten On Ten Stays",
+   "rate": 1260,
+   "rating": 4.8,
+   "shared": false,
+   "airports": {
+    "Bhopal Airport": {
+     "taxi": 44,
+     "public": 0
+    }
+   },
+   "breakfast": false
+  },
+  {
+   "at": [
+    19.9935703,
+    73.787159
+   ],
+   "city": "Nashik",
+   "name": "Itsy Hotels Flowers Park",
+   "rate": 1693,
+   "rating": 4,
+   "shared": false,
+   "airports": {
+    "Shirdi International Airport": {
+     "taxi": 122,
+     "public": 0
+    }
+   },
+   "breakfast": true
+  },
+  {
+   "at": [
+    19.964628299999998,
+    73.8232843
+   ],
+   "city": "Nashik",
+   "name": "Hotel Kewal",
+   "rate": 2016,
+   "rating": 4.2,
+   "shared": false,
+   "airports": {
+    "Shirdi International Airport": {
+     "taxi": 109,
+     "public": 0
+    }
+   },
+   "breakfast": true
+  },
+  {
+   "at": [
+    19.9671214,
+    73.7690594
+   ],
+   "city": "Nashik",
+   "name": "7 Apple Hotel Nashik",
+   "rate": 3110,
+   "rating": 4,
+   "shared": false,
+   "airports": {
+    "Shirdi International Airport": {
+     "taxi": 125,
+     "public": 0
+    }
+   },
+   "breakfast": true
+  },
+  {
+   "at": [
+    18.539590999999998,
+    73.88311329999999
+   ],
+   "city": "Pune",
+   "name": "Octave Koregaon Park",
+   "rate": 2448,
+   "rating": 4.4,
+   "shared": false,
+   "airports": {
+    "Pune International Airport": {
+     "taxi": 28,
+     "public": 25
+    }
+   },
+   "breakfast": false
+  },
+  {
+   "at": [
+    18.5293305,
+    73.91271200000001
+   ],
+   "city": "Pune",
+   "name": "AR Suites Jewels Royale (Award Winning 4-Star Upscale Apartment Hotel)",
+   "rate": 3910,
+   "rating": 4.6,
+   "shared": false,
+   "airports": {
+    "Pune International Airport": {
+     "taxi": 38,
+     "public": 56
+    }
+   },
+   "breakfast": false
+  },
+  {
+   "at": [
+    18.5250684,
+    73.87542169999999
+   ],
+   "city": "Pune",
+   "name": "The Fern Residency Pune, Woodland, Series by Marriott",
+   "rate": 4199,
+   "rating": 4.1,
+   "shared": false,
+   "airports": {
+    "Pune International Airport": {
+     "taxi": 36,
+     "public": 36
+    }
+   },
+   "breakfast": false
+  },
+  {
+   "at": [
+    15.602938300000002,
+    73.7498425
+   ],
+   "city": "Goa",
+   "name": "Moustache Goa Luxuria",
+   "rate": 939,
+   "rating": 4.4,
+   "shared": false,
+   "airports": {
+    "Goa Dabolim International Airport": {
+     "taxi": 75,
+     "public": 156
+    }
+   },
+   "breakfast": false
+  },
+  {
+   "at": [
+    15.540663999999998,
+    73.76296099999999
+   ],
+   "city": "Goa",
+   "name": "ibis Styles Goa Calangute",
+   "rate": 4060,
+   "rating": 4.7,
+   "shared": false,
+   "airports": {
+    "Goa Dabolim International Airport": {
+     "taxi": 67,
+     "public": 142
+    }
+   },
+   "breakfast": false
+  },
+  {
+   "at": [
+    15.5171196,
+    73.76855549999999
+   ],
+   "city": "Goa",
+   "name": "Lemon Tree Hotel Candolim, Goa",
+   "rate": 4317,
+   "rating": 4.1,
+   "shared": false,
+   "airports": {
+    "Goa Dabolim International Airport": {
+     "taxi": 64,
+     "public": 137
+    }
+   },
+   "breakfast": true
+  }
+ ],
+ "land": null,
+ "places": {
+  "Sanchi Stupa": [
+   [
+    23.4881,
+    77.7372
+   ]
+  ],
+  "Baga Beach, Goa": [
+   [
+    15.5568,
+    73.7562
+   ]
+  ],
+  "Fort Aguada, Goa": [
+   [
+    15.562,
+    73.75
+   ]
+  ],
+  "Panaji Café, Goa": [
+   [
+    15.4945,
+    73.8288
+   ]
+  ],
+  "Miramar Beach, Goa": [
+   [
+    15.5006,
+    73.8282
+   ]
+  ],
+  "Upper Lake, Bhopal": [
+   [
+    23.251,
+    77.4153
+   ]
+  ],
+  "Shaniwar Wada, Pune": [
+   [
+    18.5212,
+    73.8569
+   ]
+  ],
+  "Calangute Beach, Goa": [
+   [
+    15.5512,
+    73.7569
+   ]
+  ],
+  "Gangapur Dam, Nashik": [
+   [
+    20.085,
+    74.0432
+   ]
+  ],
+  "Trimbakeshwar Temple": [
+   [
+    20.1695,
+    73.868
+   ]
+  ],
+  "Aga Khan Palace, Pune": [
+   [
+    18.5255,
+    73.8641
+   ]
+  ],
+  "Manohar Dairy, Bhopal": [
+   [
+    23.2541,
+    77.4199
+   ]
+  ],
+  "Sula Vineyards, Nashik": [
+   [
+    20.0123,
+    73.8509
+   ]
+  ],
+  "Bhimbetka Rock Shelters": [
+   [
+    23.1765,
+    77.4561
+   ]
+  ],
+  "Taj‑U‑L‑Masjid, Bhopal": [
+   [
+    23.259,
+    77.4256
+   ]
+  ],
+  "Pune-Okayama Friendship Garden": [
+   [
+    18.521,
+    73.86
+   ]
+  ]
+ },
+ "summary": "**Trip Summary**  \nEmbark on a budget‑friendly road journey from Indore to Goa, stopping in Bhopal, Nashik, and Pune for cultural sights, nature, and vineyards, before cruising down the coast to Goa’s beaches. The route balances scenic drives with key attractions while keeping expenses low.\n\n**Final Recommendations**  \n- Pack lightweight, breathable clothing and a reusable water bottle to stay hydrated on the long drives.  \n- Opt for local eateries and roadside dhabas for meals; they offer authentic food at lower prices.  \n- Choose budget-friendly accommodation (guesthouses or hostels) and book in advance to secure better rates.  \n- Carry a spare tyre, basic tools, and sufficient fuel to avoid unexpected costs on remote stretches.",
+ "flight_results": "*You asked to go by car. The app found no such journey of up to 14 hours each way, so this plan flies.*\n\n1. Likely departure airport: Devi Ahilya Bai Holkar Airport (IDR) – Indore  \n2. Likely arrival airport: Dabolim Airport (GOI) – Goa  \n3. Airlines serving this route: Air India, IndiGo, SpiceJet  \n4. Typical flight duration: 1 h 20 min  \n5. Estimated airfare range: ₹3,200 – ₹7,800 (economy, one‑way)  \n6. Peak season pricing warning: Fares rise sharply during December – January holidays and the Christmas/New Year period, often 30‑50 % above off‑peak rates.  \n7. Booking advice: Book at least 4‑6 weeks ahead, use fare‑comparison sites, set price alerts, and consider flexible‑date searches to capture mid‑week lower fares.",
+ "hotel_results": "**Google Hotels, checked 29 Dec 2026**, rates for 28 Jan to 01 Feb 2027:\n\n- **Hotel Fortune**, Bhopal: INR 989 per night, rated 4.5\n- **Mint Tree Hotel Bairagarh Bhopal**, Bhopal: INR 1,024 per night, rated 4.8\n- **Hotel Bhopal Inn by Ten On Ten Stays**, Bhopal: INR 1,260 per night, rated 4.8\n- **Itsy Hotels Flowers Park**, Nashik: INR 1,693 per night, rated 4\n- **Hotel Kewal**, Nashik: INR 2,016 per night, rated 4.2\n- **7 Apple Hotel Nashik**, Nashik: INR 3,110 per night, rated 4\n- **Octave Koregaon Park**, Pune: INR 2,448 per night, rated 4.4\n- **AR Suites Jewels Royale (Award Winning 4-Star Upscale Apartment Hotel)**, Pune: INR 3,910 per night, rated 4.6\n- **The Fern Residency Pune, Woodland, Series by Marriott**, Pune: INR 4,199 per night, rated 4.1\n- **Moustache Goa Luxuria**, Goa: INR 939 per night, rated 4.4\n- **ibis Styles Goa Calangute**, Goa: INR 4,060 per night, rated 4.7\n- **Lemon Tree Hotel Candolim, Goa**, Goa: INR 4,317 per night, rated 4.1",
+ "weather_results": "### 🌤️ Weather in Bhopal\n\n**Current:** 🌡️ 20.13°C | ☁️ Mist\n\n**Recommendation:** 👍 Comfortable weather for exploring.\n\n### 📅 Upcoming Forecast\n\n**Day 1 — 2026-12-29 at 5:30 PM**  \n🌡️ **20.14°C** | ☁️ **Broken Clouds**  \n💡 ☁️ Nice conditions for sightseeing.\n\n**Day 2 — 2026-12-30 at 11:30 AM**  \n🌡️ **20.72°C** | ☁️ **Broken Clouds**  \n💡 ☁️ Nice conditions for sightseeing.\n\n**Day 3 — 2026-12-31 at 11:30 AM**  \n🌡️ **23.1°C** | ☁️ **Few Clouds**  \n💡 ☁️ Nice conditions for sightseeing.\n\n**Day 4 — 2027-01-01 at 11:30 AM**  \n🌡️ **24.02°C** | ☁️ **Scattered Clouds**  \n💡 ☁️ Nice conditions for sightseeing.\n\n**Day 5 — 2027-01-02 at 11:30 AM**  \n🌡️ **24.52°C** | ☁️ **Broken Clouds**  \n💡 ☁️ Nice conditions for sightseeing.",
+ "itinerary": "**Day 1 – Indore → Bhopal – Road‑trip start**  \n| Time | Activity | Cost |\n|------|----------|------|\n|08:00|Drive Indore to Bhopal (≈350 km) |1500|\n|13:00|Lunch at a local dhaba in Sehore |300|\n|14:30|Visit Bhimbetka Rock Shelters (entry) |200|\n|17:30|Stroll at Upper Lake (boat ride) |150|\n| 20:00 | Hotel night: Hotel Fortune | 989 |\n| **Day 1 total** | | **3,139** |\n\n**Day 2 – Bhopal – Heritage & Nature**  \n| Time | Activity | Cost |\n|------|----------|------|\n|09:00|Breakfast at hotel (included) | Included |\n|10:00|Tour Sanchi Stupa (entry) |250|\n|13:00|Lunch at Manohar Dairy |200|\n|14:30|Explore Taj‑U‑L‑Masjid & Museum |100|\n|17:00|Coffee at 24‑7 Café |120|\n| 20:00 | Hotel night: Hotel Fortune | 989 |\n| **Day 2 total** | | **1,659** |\n\n**Day 3 – Bhopal → Nashik – Scenic Drive**  \n| Time | Activity | Cost |\n|------|----------|------|\n|08:00|Drive Bhopal to Nashik (≈620 km) |1800|\n|14:00|Lunch en route at Aurangabad (restaurant) |250|\n|16:30|Check‑in, rest | Included |\n|19:00|Evening walk at Saptashrungi Hill (no entry fee) | Free |\n| 20:30 | Hotel night: Itsy Hotels Flowers Park | 1693 |\n| **Day 3 total** | | **3,743** |\n\n**Day 4 – Nashik – Vineyards & Temples**  \n| Time | Activity | Cost |\n|------|----------|------|\n|09:00|Breakfast (included) | Included |\n|10:00|Wine tasting at Sula Vineyards (tour & tasting) |500|\n|13:00|Lunch at Sula’s restaurant |300|\n|15:00|Visit Trimbakeshwar Temple (donation) |50|\n|18:00|Sunset at Gangapur Dam (boat) |120|\n| 20:30 | Hotel night: Itsy Hotels Flowers Park | 1693 |\n| **Day 4 total** | | **2,663** |\n\n**Day 5 – Nashik → Pune – Highway Ride**  \n| Time | Activity | Cost |\n|------|----------|------|\n|08:00|Drive Nashik to Pune (≈210 km) |900|\n|11:30|Breakfast stop at a highway dhaba |200|\n|13:00|Check‑in, freshen up | Included |\n|14:30|Visit Shaniwar Wada (entry) |150|\n|17:00|Snack at FC Road stalls |120|\n| 20:00 | Hotel night: Octave Koregaon Park | 2448 |\n| **Day 5 total** | | **3,818** |\n\n**Day 6 – Pune – Culture & Parks**  \n| Time | Activity | Cost |\n|------|----------|------|\n|08:30|Breakfast (included) | Included |\n|09:30|Explore Aga Khan Palace (entry) |200|\n|12:30|Lunch at Vaishali (South Indian) |250|\n|14:00|Relax at Pune-Okayama Friendship Garden |100|\n|16:30|Coffee at German Bakery |150|\n|19:30|Dinner at a budget local restaurant |300|\n| 21:00 | Hotel night: Octave Koregaon Park | 2448 |\n| **Day 6 total** | | **3,448** |\n\n**Day 7 – Pune → Goa – Long Coastal Drive**  \n| Time | Activity | Cost |\n|------|----------|------|\n|07:00|Drive Pune to Goa (≈450 km) |1300|\n|13:00|Lunch at a roadside eatery in Satara |250|\n|16:30|Check‑in, short rest | Included |\n|18:00|Sunset at Miramar Beach (walk) | Free |\n|20:00|Dinner at a beach shack (fish thali) |350|\n| 22:00 | Hotel night: Moustache Goa Luxuria | 939 |\n| **Day 7 total** | | **2,839** |\n\n**Day 8 – Goa – Beach Day & Departure**  \n| Time | Activity | Cost |\n|------|----------|------|\n|09:00|Breakfast (included) | Included |\n|10:00|Visit Calangute Beach (water sports – parasail) |600|\n|13:00|Lunch at a shanty near Baga Beach |300|\n|15:00|Explore Fort Aguada (entry) |100|\n|17:00|Coffee at a café in Panjim |120|\n| 21:00 | Flight: Goa to home city, lands at 22:20 local time | Included |\n| **Day 8 total** | | **1,120** |\n\n**Trip total: 22,429** (days: 8, hotel nights: 7)",
+ "made": "2026-12-29"
+}

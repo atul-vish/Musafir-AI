@@ -1,0 +1,428 @@
+{
+ "trip_request": "Plan a road trip from Indore to Goa under 20000 INR, covering major stops for overnight stays, scenic drives, and key attractions along the way.",
+ "user_message": "Plan a road trip from indore to goa under 20000",
+ "home": "Indore",
+ "cities": [
+  "Nagpur,IN",
+  "Hyderabad,IN",
+  "Goa,IN"
+ ],
+ "days": 8,
+ "adults": 1,
+ "currency": "INR",
+ "start_date": "",
+ "domestic": true,
+ "asked_mode": "car",
+ "airports": {
+  "goa": "GOI",
+  "indore": "IDR"
+ },
+ "airport_ride": 30,
+ "landing_shifts": null,
+ "connecting": {},
+ "live_flight": null,
+ "live_hotels": [
+  {
+   "at": [
+    21.1040486,
+    79.1212094
+   ],
+   "city": "Nagpur",
+   "name": "Hotel West24",
+   "rate": 1889,
+   "rating": 4.8,
+   "shared": false,
+   "airports": {
+    "Dr. Babasaheb Ambedkar International Airport": {
+     "taxi": 25,
+     "public": 0
+    }
+   },
+   "breakfast": true
+  },
+  {
+   "at": [
+    21.0860223,
+    79.0641414
+   ],
+   "city": "Nagpur",
+   "name": "Springdale Suites",
+   "rate": 2669,
+   "rating": 4.4,
+   "shared": false,
+   "airports": {
+    "Dr. Babasaheb Ambedkar International Airport": {
+     "taxi": 15,
+     "public": 5
+    }
+   },
+   "breakfast": true
+  },
+  {
+   "at": [
+    21.1492906,
+    79.11377259999999
+   ],
+   "city": "Nagpur",
+   "name": "Hotel Signature Inn",
+   "rate": 2695,
+   "rating": 4.2,
+   "shared": false,
+   "airports": {
+    "Dr. Babasaheb Ambedkar International Airport": {
+     "taxi": 31,
+     "public": 46
+    }
+   },
+   "breakfast": true
+  },
+  {
+   "at": [
+    17.4306306,
+    78.3245232
+   ],
+   "city": "Hyderabad",
+   "name": "Art Boutique Hotel",
+   "rate": 2335,
+   "rating": 4.2,
+   "shared": false,
+   "airports": {
+    "Rajiv Gandhi International Airport": {
+     "taxi": 41,
+     "public": 113
+    }
+   },
+   "breakfast": true
+  },
+  {
+   "at": [
+    17.4076886,
+    78.469107
+   ],
+   "city": "Hyderabad",
+   "name": "Amrutha Castle",
+   "rate": 2447,
+   "rating": 4,
+   "shared": false,
+   "airports": {
+    "Rajiv Gandhi International Airport": {
+     "taxi": 46,
+     "public": 78
+    }
+   },
+   "breakfast": true
+  },
+  {
+   "at": [
+    17.4459476,
+    78.38167969999999
+   ],
+   "city": "Hyderabad",
+   "name": "Hotel Akoya - Hitech City Hyderabad",
+   "rate": 2527,
+   "rating": 4.4,
+   "shared": false,
+   "airports": {
+    "Rajiv Gandhi International Airport": {
+     "taxi": 42,
+     "public": 98
+    }
+   },
+   "breakfast": true
+  },
+  {
+   "at": [
+    15.602938300000002,
+    73.7498425
+   ],
+   "city": "Goa",
+   "name": "Moustache Goa Luxuria",
+   "rate": 833,
+   "rating": 4.4,
+   "shared": false,
+   "airports": {
+    "Goa Dabolim International Airport": {
+     "taxi": 75,
+     "public": 156
+    }
+   },
+   "breakfast": false
+  },
+  {
+   "at": [
+    15.004080499999999,
+    74.028662
+   ],
+   "city": "Goa",
+   "name": "BHAKTI KUTIR",
+   "rate": 1023,
+   "rating": 4.3,
+   "shared": false,
+   "airports": {
+    "Goa Dabolim International Airport": {
+     "taxi": 100,
+     "public": 131
+    }
+   },
+   "breakfast": false
+  },
+  {
+   "at": [
+    15.540663999999998,
+    73.76296099999999
+   ],
+   "city": "Goa",
+   "name": "ibis Styles Goa Calangute",
+   "rate": 3648,
+   "rating": 4.7,
+   "shared": false,
+   "airports": {
+    "Goa Dabolim International Airport": {
+     "taxi": 67,
+     "public": 142
+    }
+   },
+   "breakfast": false
+  }
+ ],
+ "land": [
+  {
+   "km": 380,
+   "to": "Nagpur",
+   "day": 1,
+   "fare": 3210,
+   "from": "Indore",
+   "mode": "car",
+   "minutes": 420
+  },
+  {
+   "km": 380,
+   "to": "Indore",
+   "day": 8,
+   "fare": 3210,
+   "from": "Nagpur",
+   "mode": "car",
+   "minutes": 420
+  }
+ ],
+ "road": {
+  "end": "Goa",
+  "own": true,
+  "days": 8,
+  "home": "Indore",
+  "legs": [
+   {
+    "km": 380,
+    "to": "Nagpur",
+    "day": 1,
+    "fare": 3210,
+    "from": "Indore",
+    "minutes": 420
+   },
+   {
+    "km": 550,
+    "to": "Hyderabad",
+    "day": 2,
+    "fare": 4646,
+    "from": "Nagpur",
+    "minutes": 600
+   },
+   {
+    "km": 680,
+    "to": "Goa",
+    "day": 3,
+    "fare": 5745,
+    "from": "Hyderabad",
+    "minutes": 735
+   },
+   {
+    "km": 680,
+    "to": "Hyderabad",
+    "day": 6,
+    "fare": 5745,
+    "from": "Goa",
+    "minutes": 735
+   },
+   {
+    "km": 550,
+    "to": "Nagpur",
+    "day": 7,
+    "fare": 4646,
+    "from": "Hyderabad",
+    "minutes": 600
+   },
+   {
+    "km": 380,
+    "to": "Indore",
+    "day": 8,
+    "fare": 3210,
+    "from": "Nagpur",
+    "minutes": 420
+   }
+  ],
+  "rate": 8.448,
+  "cities": [
+   "Nagpur,IN",
+   "Hyderabad,IN",
+   "Goa,IN"
+  ],
+  "nights": [
+   "Nagpur",
+   "Hyderabad",
+   "Goa",
+   "Goa",
+   "Goa",
+   "Hyderabad",
+   "Nagpur"
+  ],
+  "wanted": 0,
+  "driver_rate": 12.32
+ },
+ "road_problem": "",
+ "places": {
+  "Charminar": [
+   [
+    17.3616,
+    78.4747
+   ]
+  ],
+  "Baga Beach": [
+   [
+    15.559,
+    73.7515
+   ]
+  ],
+  "Ritz Café": [
+   [
+    15.574,
+    73.7545
+   ]
+  ],
+  "Fort Aguada": [
+   [
+    15.601,
+    73.756
+   ]
+  ],
+  "Laad Bazaar": [
+   [
+    17.362,
+    78.4755
+   ]
+  ],
+  "Shah Ghouse": [
+   [
+    17.3845,
+    78.491
+   ]
+  ],
+  "Deekshabhoomi": [
+   [
+    21.135,
+    79.066
+   ]
+  ],
+  "Golkonda Fort": [
+   [
+    17.361,
+    78.4425
+   ]
+  ],
+  "Palolem Beach": [
+   [
+    15.008,
+    73.9915
+   ]
+  ],
+  "Candolim Beach": [
+   [
+    15.595,
+    73.752
+   ]
+  ],
+  "Calangute Beach": [
+   [
+    15.5435,
+    73.754
+   ]
+  ],
+  "Mum’s Kitchen": [
+   [
+    15.546,
+    73.7555
+   ]
+  ],
+  "Sitabuldi Market": [
+   [
+    21.1278,
+    79.0725
+   ]
+  ],
+  "Cabo de Rama Fort": [
+   [
+    15.0445,
+    73.972
+   ]
+  ],
+  "Martin’s Corner": [
+   [
+    15.56,
+    73.751
+   ]
+  ],
+  "Chutneys Hyderabad": [
+   [
+    17.393,
+    78.482
+   ]
+  ],
+  "Hussain Sagar Lake": [
+   [
+    17.423,
+    78.471
+   ]
+  ],
+  "Madhuram Ice Cream": [
+   [
+    17.425,
+    78.4705
+   ]
+  ],
+  "Arpora Night Market": [
+   [
+    15.5745,
+    73.774
+   ]
+  ],
+  "Nagpur Central Museum": [
+   [
+    21.1245,
+    79.0456
+   ]
+  ],
+  "Barbeque Nation Nagpur": [
+   [
+    21.119,
+    79.058
+   ]
+  ],
+  "Barbeque Nation Hyderabad": [
+   [
+    17.384,
+    78.492
+   ]
+  ],
+  "Vinayak Family Restaurant": [
+   [
+    15.0095,
+    73.992
+   ]
+  ]
+ },
+ "summary": "**Trip Summary**  \nA spirited eight‑day road adventure starts in Indore, winding through the vibrant heart of Nagpur, the historic streets of Hyderabad, and the sun‑kissed beaches of Goa, before retracing the route back to home. Each day offers a blend of cultural landmarks, scenic drives, and nightlife or beach relaxation, ensuring a well‑balanced mix of exploration and rest.\n\n**Final Recommendations**  \n- Pack light, breathable clothing and a reusable water bottle for long drives. \n- Carry a power bank and offline maps to stay connected on stretches with spotty coverage. \n- Schedule early morning starts to beat peak heat, especially between Hyderabad and Goa. \n- Keep a flexible snack and water supply for unpredictable stops along the route.\n\n**Budget:** this plan comes to INR 53,107, which is **INR 33,107 over** your budget of INR 20,000.\n\n**Car:** INR 29,030 of the total is the car, with local drives. The drives between cities and the cheapest rooms found already cost INR 38,149, so INR 20,000 is not enough for this trip. A nearer destination or fewer days would help.",
+ "flight_results": "**By car**, as you asked: Indore to Goa and back in 8 days.\n\n- Day 1: Indore to Nagpur, about 380 km, 7 h, INR 3,210\n- Day 2: Nagpur to Hyderabad, about 550 km, 10 h, INR 4,646\n- Day 3: Hyderabad to Goa, about 680 km, 12 h 15 min, INR 5,745\n- Day 6: Goa to Hyderabad, about 680 km, 12 h 15 min, INR 5,745\n- Day 7: Hyderabad to Nagpur, about 550 km, 10 h, INR 4,646\n- Day 8: Nagpur to Indore, about 380 km, 7 h, INR 3,210\n\n**All drives between cities:** about 3,220 km, INR 27,202. This counts fuel and tolls for your own car, about INR 8.4 per km. A car with a driver costs more, about INR 39,670 for these drives.\n\nDistances, times and costs are estimates, so check a map before you leave.",
+ "hotel_results": "**Google Hotels, checked 29 Dec 2026**, rates for 28 Jan to 04 Feb 2027:\n\n- **Hotel West24**, Nagpur: INR 1,889 per night, rated 4.8\n- **Springdale Suites**, Nagpur: INR 2,669 per night, rated 4.4\n- **Hotel Signature Inn**, Nagpur: INR 2,695 per night, rated 4.2\n- **Art Boutique Hotel**, Hyderabad: INR 2,335 per night, rated 4.2\n- **Amrutha Castle**, Hyderabad: INR 2,447 per night, rated 4\n- **Hotel Akoya - Hitech City Hyderabad**, Hyderabad: INR 2,527 per night, rated 4.4\n- **Moustache Goa Luxuria**, Goa: INR 833 per night, rated 4.4\n- **BHAKTI KUTIR**, Goa: INR 1,023 per night, rated 4.3\n- **ibis Styles Goa Calangute**, Goa: INR 3,648 per night, rated 4.7",
+ "weather_results": "### 🌤️ Weather in Goa\n\n**Current:** 🌡️ 30.21°C | ☁️ Clear Sky\n\n**Recommendation:** 😎 Clear skies — great for exploring!\n\n### 📅 Upcoming Forecast\n\n**Day 1 — 2026-12-29 at 5:30 PM**  \n🌡️ **30.06°C** | ☁️ **Clear Sky**  \n💡 😎 Clear skies — great for exploring!\n\n**Day 2 — 2026-12-30 at 11:30 AM**  \n🌡️ **37.54°C** | ☁️ **Clear Sky**  \n💡 🥵 Start sightseeing early to avoid the heat.\n\n**Day 3 — 2026-12-31 at 11:30 AM**  \n🌡️ **37.61°C** | ☁️ **Clear Sky**  \n💡 🥵 Start sightseeing early to avoid the heat.\n\n**Day 4 — 2027-01-01 at 11:30 AM**  \n🌡️ **36.93°C** | ☁️ **Clear Sky**  \n💡 🥵 Start sightseeing early to avoid the heat.\n\n**Day 5 — 2027-01-02 at 11:30 AM**  \n🌡️ **37.22°C** | ☁️ **Clear Sky**  \n💡 🥵 Start sightseeing early to avoid the heat.",
+ "itinerary": "**Day 1 – Indore → Nagpur – Arrival & Nightlife**  \n\n| Time | Activity | Cost (INR) |\n|------|----------|------------|\n| 08:00 | Drive Indore → Nagpur (about 380 km, 7 h) | 3210 |\n| 12:30 | Lunch stop on the way | 550 |\n| 15:00 | Check-in at hotel | Included |\n| 16:00 | Drive to Sitabuldi Market | 176 |\n| 16:30 | Explore Sitabuldi Market – street snacks (bhelpuri, chai) | 150 |\n| 18:15 | Drive to Nagpur Central Museum | 31 |\n| 18:30 | Visit Nagpur Central Museum (entry) | 50 |\n| 20:00 | Dinner at “KFC” (fast food) | 700 |\n| 21:30 | Drive back to hotel | 176 |\n| 22:30 | Hotel night: Hotel West24 | 1889 |\n| **Day 1 total** | | **INR 6,932** |\n\n**Day 2 – Nagpur → Hyderabad – Heritage Evening**  \n\n| Time | Activity | Cost (INR) |\n|------|----------|------------|\n| 07:00 | Drive Nagpur → Hyderabad (about 550 km, 10 h) | 4646 |\n| 12:30 | Lunch stop on the way | 550 |\n| 17:00 | Check-in at hotel | Included |\n| 17:45 | Drive to Charminar | 194 |\n| 18:30 | Walk around Charminar & Laad Bazaar (window shopping) | Free |\n| 19:45 | Drive to Shah Ghouse | 33 |\n| 20:00 | Dinner at “Shah Ghouse” (Hyderabadi biryani) | 700 |\n| 21:30 | Drive back to hotel | 176 |\n| 23:00 | Hotel night: Art Boutique Hotel | 2335 |\n| **Day 2 total** | | **INR 8,634** |\n\n**Day 3 – Hyderabad → Goa – Beach Arrival**  \n\n| Time | Activity | Cost (INR) |\n|------|----------|------------|\n| 07:00 | Drive Hyderabad → Goa (about 680 km, 12 h 15 min) | 5745 |\n| 12:30 | Lunch stop on the way | 550 |\n| 19:15 | Check-in at hotel | Included |\n| 20:15 | Drive to Calangute Beach | 176 |\n| 20:45 | Dinner at a local restaurant nearby | 700 |\n| 22:15 | Drive back to hotel | 176 |\n| 23:30 | Hotel night: Moustache Goa Luxuria | 833 |\n| **Day 3 total** | | **INR 8,180** |\n\n**Day 4 – Goa – North Coast Exploration**  \n\n| Time | Activity | Cost (INR) |\n|------|----------|------------|\n| 08:00 | Breakfast at hotel | 440 |\n| 09:00 | Rent a scooter for the day | 400 |\n| 09:30 | Visit Fort Aguada (entry) | 30 |\n| 11:20 | Scooter to Candolim Beach | Included |\n| 11:30 | Relax at Candolim Beach | Free |\n| 12:45 | Scooter to Ritz Café | Included |\n| 13:00 | Lunch at “Ritz Café” (Goan thali) | 500 |\n| 14:30 | Explore Sinquerim Beach & water sports (parasailing) | 1200 |\n| 17:00 | Scooter back to hotel | Included |\n| 19:10 | Scooter to Martin’s Corner | Included |\n| 19:30 | Dinner at “Martin’s Corner” (seafood) | 850 |\n| 21:30 | Evening stroll on Baga Beach | Free |\n| 22:15 | Scooter back to hotel and return it | Included |\n| 22:35 | Hotel night: Moustache Goa Luxuria | 833 |\n| **Day 4 total** | | **INR 4,253** |\n\n**Day 5 – Goa – South Coast & Culture**  \n\n| Time | Activity | Cost (INR) |\n|------|----------|------------|\n| 08:00 | Breakfast at hotel | 440 |\n| 09:00 | Rent a scooter | 400 |\n| 09:45 | Scooter to Palolem Beach | Included |\n| 12:30 | Scooter to Cabo de Rama Fort | Included |\n| 12:50 | Visit Cabo de Rama Fort (entry) | 20 |\n| 13:35 | Lunch at “Martin’s Beach Shack” (grilled fish) | 600 |\n| 14:20 | Scooter to Palolem Beach | Included |\n| 14:40 | Relax on Palolem Beach, optional kayaking | 500 |\n| 18:25 | Walk to Vinayak Family Restaurant | Free |\n| 18:30 | Dinner at “Vinayak Family Restaurant” (traditional Goan) | 650 |\n| 20:00 | Scooter from the hotel | Included |\n| 20:30 | Night market at Arpora (shopping) | Free |\n| 21:15 | Scooter back to hotel and return it | Included |\n| 21:30 | Hotel night: Moustache Goa Luxuria | 833 |\n| **Day 5 total** | | **INR 3,443** |\n\n**Day 6 – Goa → Hyderabad – Return & Farewell**  \n\n| Time | Activity | Cost (INR) |\n|------|----------|------------|\n| 07:00 | Drive Goa → Hyderabad (about 680 km, 12 h 15 min) | 5745 |\n| 12:30 | Lunch stop on the way | 550 |\n| 19:15 | Check-in at hotel | Included |\n| 20:05 | Drive to Golkonda Fort | 162 |\n| 20:45 | Dinner at a local restaurant nearby | 700 |\n| 22:15 | Drive back to hotel | 176 |\n| 23:45 | Hotel night: Art Boutique Hotel | 2335 |\n| **Day 6 total** | | **INR 9,668** |\n\n**Day 7 – Hyderabad → Nagpur – Final Stop**  \n\n| Time | Activity | Cost (INR) |\n|------|----------|------------|\n| 07:00 | Drive Hyderabad → Nagpur (about 550 km, 10 h) | 4646 |\n| 12:30 | Lunch stop on the way | 550 |\n| 17:00 | Check-in at hotel | Included |\n| 18:25 | Drive to Deekshabhoomi | 176 |\n| 18:45 | Visit Deekshabhoomi (entry) | Free |\n| 20:00 | Dinner at “Barbeque Nation” (repeat favourite) | 800 |\n| 21:30 | Drive back to hotel | 176 |\n| 22:00 | Hotel night: Hotel West24 | 1889 |\n| **Day 7 total** | | **INR 8,237** |\n\n**Day 8 – Nagpur → Indore – Drive home**  \n\n| Time | Activity | Cost (INR) |\n|------|----------|------------|\n| 07:15 | Breakfast at hotel (included) | Included |\n| 08:00 | Drive Nagpur → Indore (about 380 km, 7 h) | 3210 |\n| 12:30 | Lunch stop on the way | 550 |\n| **Day 8 total** | | **INR 3,760** |\n\n**Trip total: INR 53,107** (days: 8, hotel nights: 7)",
+ "made": "2026-12-29"
+}

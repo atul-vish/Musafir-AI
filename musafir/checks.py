@@ -46,20 +46,27 @@ TRAVEL_PASS = re.compile(
 )
 
 
-def drop_pass_advice(summary: str) -> str:
-    """The plan prices single tickets, so nothing shows that a pass is cheaper."""
+OTHER_WAY = r"\b(?:bus(?:es)?|trains?|public transport)\b"
+
+
+def drop_pass_advice(summary: str, by_car: bool = False) -> str:
+    """The plan prices single tickets, so nothing shows that a pass is cheaper.
+    And by_car: someone who drives there is not told to take a bus or train."""
+    unwanted = re.compile(f"{TRAVEL_PASS.pattern}|{OTHER_WAY}", TRAVEL_PASS.flags) if by_car else TRAVEL_PASS
     kept = []
     for line in summary.split("\n"):
-        if TRAVEL_PASS.search(line):
+        if unwanted.search(line):
             if re.match(r"\s*(?:[-*•]|\d+[.)])\s", line):
                 continue
             sentences = re.split(r"(?<=[.!?]) +", line)
-            line = " ".join(s for s in sentences if not TRAVEL_PASS.search(s))
-        kept.append(line)
+            line = " ".join(s for s in sentences if not unwanted.search(s))
+        if line.strip() not in ("-", "*", "•"):
+            kept.append(line)
     return "\n".join(kept)
 
 
-CAR = re.compile(r"\b(?:car|taxi|cab|drive|van|jeep)\b", re.I)
+# "At Marine Drive" is a street.
+CAR = re.compile(r"\b(?:car|taxi|cab|(?<!marine )drive|van|jeep)\b", re.I)
 
 
 def moves_city(activity: str, cities: list) -> bool:
@@ -102,6 +109,12 @@ def fare_rides(itinerary: str, cities: list) -> list[str]:
     ]
 
 
+# Costs nothing by itself. Asked for a price, the model makes up a budget.
+LEISURE = re.compile(
+    r"\b(?:shopping|souvenirs?|browse|relax\w*|leisure|free time|pool|beach|sun(?:set|rise)|walk|stroll|viewpoint)\b", re.I
+)
+
+
 def unpriced(itinerary: str) -> list[str]:
     """The rows that cost 0, if some of them cannot be free."""
     rows = [
@@ -110,6 +123,7 @@ def unpriced(itinerary: str) -> list[str]:
         if re.match(r"\|\s*\d", r)
         and read_cost(last_cell(r), "") == 0
         and not INCLUDED.search(r)
+        and (PAID.search(r) or not LEISURE.search(r) or RIDE.search(r))
     ]
     return rows if any(PAID.search(r) for r in rows) else []
 
@@ -164,6 +178,20 @@ def label_free(itinerary: str) -> str:
 
 # Places that models still send people to.
 CLOSED = re.compile(r"Daikanransha|Palette Town|VenusFort|Oedo Onsen|Robot Restaurant|\bThe Pointe\b", re.I)
+
+
+# Names that the model garbles, also in its list of places.
+MISNAMED = [
+    (re.compile(r"\bBasilica\s(?:of|de)\sBom\s(?!Jesus\b)\w+"), "Basilica of Bom Jesus"),
+    # Reopened under this name in November 2026.
+    (re.compile(r"\bDubai Museum\b(?! of)"), "Al Fahidi Fort Museum"),
+]
+
+
+def fix_names(itinerary: str) -> str:
+    for wrong, name in MISNAMED:
+        itinerary = wrong.sub(name, itinerary)
+    return itinerary
 
 
 def fix_places(itinerary: str) -> str:

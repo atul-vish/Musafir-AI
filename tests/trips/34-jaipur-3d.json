@@ -1,0 +1,22 @@
+{
+ "trip_request": "Plan a 3 days Jaipur trip from Delhi",
+ "user_message": "Plan a 3 days Jaipur trip from Delhi",
+ "home": "Delhi",
+ "cities": [
+  "Jaipur,IN"
+ ],
+ "days": 3,
+ "adults": 1,
+ "currency": "INR",
+ "domestic": true,
+ "start_date": "",
+ "live_flight": null,
+ "live_hotels": [],
+ "places": {},
+ "summary": "**Trip Summary:** Spend three immersive days exploring Jaipur's iconic forts, palaces, and bustling bazaars, all conveniently reachable from Delhi. Enjoy comfortable weather while you wander heritage sites, shop for Rajasthani crafts, and soak up local culture before departing.\n\n**Final Recommendations**\n- Book a reliable Delhi-Jaipur train or private car in advance to secure seats.\n- Dress in layers; mornings and evenings can be cool, while midday remains mild.\n- Carry a reusable water bottle and sunscreen for daytime walks.\n- Use a local guide or audio app at major attractions to enrich your experience.",
+ "flight_results": "**By train**, because flying would save little time on such a short trip.\n- Delhi to Jaipur by train: about 4 h, leaving around 07:00, about INR 1,500\n- Jaipur to Delhi by train: about 4 h, leaving around 17:00, about INR 1,500\n\nThe times and fares are AI estimates, so check a timetable before booking. Ask for flights if you would rather fly.",
+ "hotel_results": "Google Hotels, rates for 27 Jan to 29 Jan 2027:\n- Jaipur Hotel New - A heritage hotel: INR 1,853 per night, rated 4.3\n- Madhuban - A Heritage Home: INR 3,780 per night, rated 4.2\n- Hotel Sarang Palace: INR 4,027 per night, rated 4.5",
+ "weather_results": "",
+ "itinerary": "### Day 1: Jaipur, Arrival & Heritage Highlights\n| Time | Activity | Cost (INR) |\n|---|---|---|\n| 07:00 | Train: Delhi → Jaipur, arrives about 11:00 | 1500 |\n| 11:15 | Public transport from the station to the hotel | 150 |\n| 11:45 | Check-in at hotel | Included |\n| 12:00 | Public transport from the hotel | 150 |\n| 12:30 | Lunch at Laxmi Misthan Bhandar (Rajasthani thali) | 350 |\n| 13:30 | Visit Amber Fort (entry + audio guide) | 550 |\n| 15:30 | Elephant ride up to Amber Fort entrance | 500 |\n| 16:30 | Return to hotel by auto-rickshaw | 150 |\n| 17:15 | Rest / freshen up at hotel | Free |\n| 18:00 | Public transport from the hotel | 150 |\n| 18:30 | Sunset view from Nahargarh Fort (entry) | 200 |\n| 20:00 | Dinner at Handi (traditional Rajasthani cuisine) | 600 |\n| 21:30 | Public transport back to hotel | 150 |\n| 22:00 | Hotel night: Jaipur Hotel New - A heritage hotel | 1853 |\n| **Day 1 total** | | **INR 6,303** |\n\n### Day 2: Jaipur, Palaces & Markets\n| Time | Activity | Cost (INR) |\n|---|---|---|\n| 08:00 | Breakfast at hotel (included) | Included |\n| 08:30 | Public transport from the hotel | 150 |\n| 09:00 | Auto-rickshaw to City Palace complex | 120 |\n| 09:30 | City Palace (entry) | 300 |\n| 11:00 | Jantar Mantar (entry) | 250 |\n| 12:00 | Walk to Bapu Bazaar, shop for textiles & handicrafts | Free |\n| 13:00 | Lunch at Samode Haveli (Rajasthani set menu) | 700 |\n| 14:30 | Visit Hawa Mahal (photo stop, no entry fee) | Free |\n| 15:30 | Auto-rickshaw to Albert Hall Museum (entry) | 120 |\n| 16:30 | Albert Hall Museum (entry) | 200 |\n| 17:30 | Return to hotel by auto-rickshaw | 150 |\n| 18:30 | Public transport from the hotel | 150 |\n| 19:00 | Dinner at Spice Court (modern Indian) | 650 |\n| 21:30 | Evening stroll at Birla Mandir (free) | Free |\n| 22:15 | Public transport back to hotel | 150 |\n| 22:30 | Hotel night: Jaipur Hotel New - A heritage hotel | 1853 |\n| **Day 2 total** | | **INR 4,793** |\n\n### Day 3: Jaipur, Culture & Departure\n| Time | Activity | Cost (INR) |\n|---|---|---|\n| 08:00 | Breakfast at hotel (included) | Included |\n| 09:00 | Check-out, store luggage at hotel (free) | Included |\n| 09:00 | Public transport from the hotel | 150 |\n| 09:30 | Auto-rickshaw to Jal Mahal (view from lakeside) | 120 |\n| 10:30 | Visit Gaitore (Maharaja's Cenotaphs) | 150 |\n| 11:30 | Return to hotel by public transport, collect luggage | 150 |\n| 11:30 | Public transport from the hotel | 150 |\n| 12:00 | Lunch at Rawat Misthan Bhandar (quick snack) | 300 |\n| 16:00 | Public transport to the station | 150 |\n| 17:00 | Train: Jaipur → Delhi, arrives about 21:00 | 1500 |\n| **Day 3 total** | | **INR 2,670** |\n\n**Trip total: INR 13,766** (3 days, 2 hotel nights)",
+ "made": "2026-12-28"
+}

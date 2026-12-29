@@ -1,0 +1,76 @@
+{
+ "trip_request": "Plan a 4 days Singapore trip from Delhi with flights, hotels and sightseeing.",
+ "user_message": "Plan a 4 days Singapore trip from Delhi with flights, hotels and sightseeing.",
+ "home": "Delhi",
+ "cities": [
+  "Singapore,SG"
+ ],
+ "days": 4,
+ "adults": 1,
+ "currency": "INR",
+ "start_date": "",
+ "domestic": false,
+ "airports": {
+  "delhi": "DEL",
+  "singapore": "SIN"
+ },
+ "landing_shifts": [
+  505,
+  210
+ ],
+ "connecting": {},
+ "live_flight": {
+  "out": {
+   "to": "SIN",
+   "date": "27 Jan 2027",
+   "from": "DEL",
+   "time": "09:20",
+   "shift": 505,
+   "stops": [],
+   "numbers": "6E 1203",
+   "airlines": "IndiGo",
+   "duration": 355
+  },
+  "back": {
+   "to": "DEL",
+   "date": "30 Jan 2027",
+   "from": "SIN",
+   "time": "19:40",
+   "shift": 210,
+   "stops": [],
+   "numbers": "6E 1204",
+   "airlines": "IndiGo",
+   "duration": 360
+  },
+  "price": 32986,
+  "adults": 1,
+  "currency": "INR",
+  "return_from": "Singapore"
+ },
+ "live_hotels": [
+  {
+   "city": "Singapore",
+   "name": "Gather House on 65 South Bridge Road",
+   "rate": 2554,
+   "rating": 4.6
+  },
+  {
+   "city": "Singapore",
+   "name": "hipstercity",
+   "rate": 2580,
+   "rating": 4
+  },
+  {
+   "city": "Singapore",
+   "name": "KINN Capsule",
+   "rate": 3559,
+   "rating": 4.3
+  }
+ ],
+ "summary": "**Trip Summary**  \nA concise 4‑day escape from Delhi to Singapore, the itinerary blends smooth arrivals, iconic city landmarks, rich cultural experiences, and a thrilling night safari, ending with a seamless departure home.\n\n**Final Recommendations**  \n- Pack light, breathable clothing and an umbrella for the light rain.  \n- Exchange a modest amount of local currency (SGD) before arrival for immediate needs.  \n- Download offline maps and the MRT app to navigate efficiently.  \n- Keep a small waterproof bag for your phone and wallet during the night safari.",
+ "flight_results": "**Google Flights, checked 28 Dec 2026:** INR 32,986 round trip for 1 adult.\n\nDelhi to Singapore: 5 h 55 min, non-stop\n- 27 Jan 2027, IndiGo (6E 1203)\n- Leaves DEL at 09:20, lands SIN at 17:45, local times\n\nSingapore to Delhi: 6 h, non-stop\n- 30 Jan 2027, IndiGo (6E 1204)\n- Leaves SIN at 19:40, lands DEL at 23:10, local times\n\nNo travel dates were given, so these assume the dates above.\n\n**Time difference:** the time in Singapore is 2 h 30 min ahead of the departure city.",
+ "hotel_results": "**Google Hotels, checked 28 Dec 2026**, rates for 27 Jan to 30 Jan 2027:\n\n- **Gather House on 65 South Bridge Road**, Singapore: INR 2,554 per night, rated 4.6\n- **hipstercity**, Singapore: INR 2,580 per night, rated 4\n- **KINN Capsule**, Singapore: INR 3,559 per night, rated 4.3",
+ "weather_results": "### 🌤️ Weather in Singapore\n\n**Current:** 🌡️ 25.97°C | ☁️ Light Rain\n\n**Recommendation:** 🌧️ Keep an umbrella handy.\n\n### 📅 Upcoming Forecast\n\n**Day 1 — 2026-12-28 at 8:00 PM**  \n🌡️ **26.23°C** | ☁️ **Light Rain**  \n💡 🌧️ Keep an umbrella handy.\n\n**Day 2 — 2026-12-29 at 11:00 AM**  \n🌡️ **28.2°C** | ☁️ **Light Rain**  \n💡 🌧️ Keep an umbrella handy.\n\n**Day 3 — 2026-12-30 at 11:00 AM**  \n🌡️ **27.43°C** | ☁️ **Light Rain**  \n💡 🌧️ Keep an umbrella handy.\n\n**Day 4 — 2026-12-31 at 11:00 AM**  \n🌡️ **27.12°C** | ☁️ **Light Rain**  \n💡 🌧️ Keep an umbrella handy.",
+ "itinerary": "**Day 1 – Singapore – Arrival & Evening**\n\n| Time | Activity | Cost (INR) |\n|------|----------|------------|\n| 09:20 | Flight: Delhi to Singapore, lands at 17:45 local time | 32986 |\n| 18:45 | MRT train from the airport (SIN) to the city | 180 |\n| 19:35 | Check‑in at Gather House | Included |\n| 19:35 | Public transport from the hotel | 175 |\n| 19:50 | Dinner at Lau Pa Sat (hawker centre) | 500 |\n| 20:30 | Public transport back to hotel | 175 |\n| 23:00 | Hotel night: Gather House on 65 South Bridge Road | 2554 |\n| **Day 1 total** | | **INR 36,570** |\n\n**Day 2 – Singapore – City Highlights**\n\n| Time | Activity | Cost (INR) |\n|------|----------|------------|\n| 06:30 | Breakfast at hotel | Included |\n| 07:30 | Public transport from the hotel | 175 |\n| 08:00 | Gardens by the Bay – admission | 2800 |\n| 12:00 | Lunch at Maxwell Food Centre (Chinatown) | 600 |\n| 13:30 | Chinatown Heritage Centre – ticket | 1500 |\n| 15:30 | MRT ride back to hotel | 200 |\n| 16:00 | Rest at hotel | Free |\n| 17:30 | Public transport from the hotel | 175 |\n| 18:00 | Marina Bay Sands SkyPark – ticket | 2300 |\n| 20:00 | Dinner at Satay by the Bay | 700 |\n| 21:30 | Public transport back to hotel | 175 |\n| 23:00 | Hotel night: Gather House on 65 South Bridge Road | 2554 |\n| **Day 2 total** | | **INR 11,179** |\n\n**Day 3 – Singapore – Culture & Night Safari**\n\n| Time | Activity | Cost (INR) |\n|------|----------|------------|\n| 07:00 | Breakfast at hotel | Included |\n| 08:30 | Public transport from the hotel | 175 |\n| 09:00 | Singapore Botanic Gardens – entry free | Free |\n| 12:00 | Lunch at Tekka Centre (Little India) | 500 |\n| 13:30 | Explore Little India & Sri Veeramakaliamman Temple | Free |\n| 15:00 | Bus ride back to hotel | 150 |\n| 16:00 | Rest at hotel | Free |\n| 17:30 | Public transport from the hotel | 175 |\n| 18:00 | Night Safari – entry | 4000 |\n| 22:00 | Dinner at Night Safari restaurant | 800 |\n| 22:45 | Public transport back to hotel | 175 |\n| 23:00 | Hotel night: Gather House on 65 South Bridge Road | 2554 |\n| **Day 3 total** | | **INR 8,529** |\n\n**Day 4 – Singapore – Departure**\n\n| Time | Activity | Cost (INR) |\n|------|----------|------------|\n| 07:00 | Breakfast at hotel | Included |\n| 09:00 | Check‑out | Included |\n| 09:30 | Public transport from the hotel | 175 |\n| 10:00 | Singapore Flyer – ticket | 2500 |\n| 12:00 | Lunch at Raffles City Shopping Centre | 600 |\n| 13:30 | Public transport to hotel lobby for luggage pickup | 175 |\n| 15:50 | MRT train to the airport (SIN) | 180 |\n| 19:40 | Flight: Singapore to Delhi, lands at 23:10 local time | Included |\n| **Day 4 total** | | **INR 3,630** |\n\n**Trip total: INR 59,908** (days: 4, hotel nights: 3)",
+ "made": "2026-12-28"
+}

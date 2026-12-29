@@ -2,7 +2,7 @@
 
 import re
 
-AMOUNT = r"(\d+(?:,\d+)*(?:\.\d+)?)\s*(lakhs?\b|lacs?\b|k\b)?"
+AMOUNT = r"(\d+(?:,\d+)*(?:\.\d+)?)\s*(lakhs?\b|lacs?\b|k\b|thousands?\b)?"
 BUDGET = re.compile(
     rf"{AMOUNT}(?=\s*budget)|(?:under|within|below|budget(?:\s+of|\s+is)?)\s*:?\s*"
     rf"(?:₹|\$|€|£|INR|USD|EUR|GBP|Rs\.?)?\s*{AMOUNT}",
@@ -31,7 +31,7 @@ def read_budget(request: str) -> float | None:
         return float(lakh[1]) * 100_000
     for match in BUDGET.finditer(request):
         number, unit = match[1] or match[3], (match[2] or match[4] or "").lower()
-        amount = float(number.replace(",", "")) * (1000 if unit == "k" else 1)
+        amount = float(number.replace(",", "")) * (1000 if unit == "k" or unit.startswith("thousand") else 100_000 if unit else 1)
         if amount >= 100:  # not "under 10 days"
             return amount
     return None

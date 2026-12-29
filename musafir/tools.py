@@ -53,3 +53,19 @@ async def get_weather(city: str) -> tuple[dict, dict] | None:
         # The error text can contain the API key, so log only its type.
         logger.warning("Weather lookup failed: %s", type(error).__name__)
         return None
+
+
+async def locate(cities: list) -> dict:
+    """[latitude, longitude] of each "City,CountryCode" that the weather service knows."""
+
+    async def find(client, city: str):
+        try:
+            reply = await client.get("weather", params={"q": city, "appid": os.getenv("OPENWEATHER_API_KEY")})
+            at = reply.json()["coord"]
+            return [float(at["lat"]), float(at["lon"])]
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            return None  # the error text can contain the API key
+
+    async with httpx.AsyncClient(base_url="https://api.openweathermap.org/data/2.5/", timeout=5) as client:
+        found = await asyncio.gather(*(find(client, city) for city in cities))
+    return {city: at for city, at in zip(cities, found) if at}

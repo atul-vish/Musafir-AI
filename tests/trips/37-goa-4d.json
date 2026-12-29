@@ -1,0 +1,22 @@
+{
+ "trip_request": "Plan a 4 days Goa trip from Mumbai",
+ "user_message": "Plan a 4 days Goa trip from Mumbai",
+ "home": "Mumbai",
+ "cities": [
+  "Goa,IN"
+ ],
+ "days": 4,
+ "adults": 1,
+ "currency": "INR",
+ "domestic": true,
+ "start_date": "",
+ "live_flight": null,
+ "live_hotels": [],
+ "places": {},
+ "summary": "Flights and hotels are the same as plan 3. The summary was written for another version of the days.\n\n**Trip Summary:** Spend four sunny days exploring Goa's vibrant beaches, North Goa's iconic forts and markets, and the historic charm of Old Goa's churches and museums. Early mornings are ideal for sightseeing given the warm afternoons, and you'll wrap up with a lively market before heading back to Mumbai.\n\n**Final Recommendations**\n- Start each day's outings before 9 AM.\n- Pack lightweight clothing, sunscreen and a hat.\n- Use reputable taxi or scooter services for short transfers.\n- Keep a small waterproof bag for your phone and valuables.",
+ "flight_results": "",
+ "hotel_results": "rates for 27 Jan to 30 Jan 2027",
+ "weather_results": "",
+ "itinerary": "### Day 1: Arrival & Beach Intro\n| Time | Activity | Cost (INR) |\n|---|---|---|\n| 13:55 | Flight: Mumbai to Goa, lands at 15:10 local time | 8476 |\n| 16:10 | Airport train or bus from the airport (GOI) to the city | 280 |\n| 17:10 | Check-in at hotel | Included |\n| 17:25 | Stroll along the shoreline, watch sunset | Free |\n| 18:30 | Dinner at a local restaurant (Goan curry) | 1800 |\n| 20:00 | Hotel night: Whoopers Boutique Hotel, Anjuna | 420 |\n| **Day 1 total** | | **INR 10,976** |\n\n### Day 2: Heritage & Culture\n| Time | Activity | Cost (INR) |\n|---|---|---|\n| 08:00 | Breakfast at hotel (buffet) | 800 |\n| 09:30 | Public transport to Old Goa (Basilica of Bom Jesus) | 70 |\n| 10:00 | Entry to Basilica of Bom Jesus | Free |\n| 11:00 | Visit Se Cathedral | Free |\n| 12:30 | Lunch at a heritage café (Goan fish fry) | 1400 |\n| 14:00 | Public transport to Spice Plantation (Sahakari) | 70 |\n| 14:30 | Guided tour & spice tasting | 1200 |\n| 16:30 | Return public transport to hotel | 70 |\n| 18:30 | Dinner at hotel (regional cuisine) | 1500 |\n| 20:00 | Hotel night: Whoopers Boutique Hotel, Anjuna | 420 |\n| **Day 2 total** | | **INR 5,530** |\n\n### Day 3: Sun, Sand & Watersports\n| Time | Activity | Cost (INR) |\n|---|---|---|\n| 07:30 | Breakfast at hotel | 800 |\n| 09:00 | Public transport to Calangute Beach | 70 |\n| 09:30 | Jet-ski ride (30 min) | 2500 |\n| 11:30 | Beach volleyball & relaxation | Free |\n| 12:30 | Lunch at a shack (prawn balchão) | 1300 |\n| 14:00 | Public transport to Fort Aguada | 70 |\n| 14:30 | Explore Fort Aguada & lighthouse | Free |\n| 16:30 | Sunset at Sinquerim Beach | Free |\n| 18:30 | Dinner at a seaside restaurant (grilled fish) | 1700 |\n| 20:00 | Return public transport to hotel | 70 |\n| 21:00 | Hotel night: Whoopers Boutique Hotel, Anjuna | 420 |\n| **Day 3 total** | | **INR 6,930** |\n\n### Day 4: Market & Departure\n| Time | Activity | Cost (INR) |\n|---|---|---|\n| 08:00 | Breakfast at hotel | 800 |\n| 09:30 | Public transport to Mapusa Market | 70 |\n| 10:00 | Browse local stalls, buy souvenirs | 2000 |\n| 11:20 | Return public transport to hotel, check-out | 70 |\n| 11:35 | Airport train or bus to the airport (GOI) | 280 |\n| 14:35 | Flight: Goa to Mumbai, lands at 15:55 local time | Included |\n| **Day 4 total** | | **INR 3,220** |\n\n**Trip total: INR 26,656** (4 days, 3 hotel nights)",
+ "made": "2026-12-28"
+}

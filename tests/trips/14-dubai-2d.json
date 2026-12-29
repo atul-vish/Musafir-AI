@@ -1,0 +1,20 @@
+{
+ "trip_request": "2 day trip to Dubai from Delhi",
+ "user_message": "make it 2 days",
+ "home": "Delhi",
+ "cities": [
+  "Dubai,AE"
+ ],
+ "days": 2,
+ "landing_shifts": [
+  120,
+  300
+ ],
+ "connecting": {},
+ "summary": "**Trip Summary**  \nA compact two‑day adventure in Dubai, beginning with a late‑afternoon arrival on Day 1 and a quick morning exploration before departure on Day 2. The itinerary focuses on the city’s iconic skyline, cultural landmarks, and desert ambiance, providing a balanced mix of sightseeing and relaxation.\n\n**Final Recommendations**  \n- Pack light layers; temperatures hover around 20–25 °C.  \n- Bring comfortable walking shoes for extensive city exploration.  \n- Carry a reusable water bottle to stay hydrated amid warm afternoons.  \n- Schedule key sights early in the morning to avoid midday heat and crowds.",
+ "flight_results": "1. Likely departure airport: Indira Gandhi International Airport (DEL)  \n2. Likely arrival airport: Dubai International Airport (DXB)  \n3. Airlines serving this route: Air India, Emirates, IndiGo, Air Arabia, Flydubai  \n4. Typical flight duration: 3 h 30 min  \n5. Estimated airfare range: ₹12,000 – ₹35,000 (economy, round‑trip)  \n6. Peak season pricing warning: Prices surge 30‑50 % during late‑December holidays and New Year travel.  \n7. Booking advice: Book at least 3–4 weeks in advance, use flexible‑date search, and set price alerts on major OTA sites to catch any fare drops.\n\n**Time difference:** the time in Dubai is 1 h 30 min behind the departure city.",
+ "hotel_results": "- **Palace Downtown, Dubai** – ~₹12,000/night – Centrally located near Burj Khalifa and Dubai Mall, perfect for a short, convenient stay.  \n- **Rove Downtown, Dubai** – ~₹8,500/night – Affordable, modern rooms with skyline views and easy access to public transport.  \n- **Burj Al Arab Jumeirah, Dubai** – ~₹45,000/night – Iconic luxury experience with private beach and world‑class service for a memorable splurge.  \n- **XVA Art Hotel, Dubai** – ~₹9,500/night – Boutique boutique charm with artistic décor and cultural ambiance in a convenient location.  \n- **FIVE Palm Jumeirah, Dubai** – ~₹15,000/night – Beachfront luxury on Palm Island, ideal for a relaxed, seaside retreat.",
+ "weather_results": "### 🌤️ Weather in Dubai\n\n**Current:** 🌡️ 24.06°C | ☁️ Clear Sky\n\n**Recommendation:** 😎 Clear skies — great for exploring!\n\n### 📅 Upcoming Forecast\n\n**Day 1 — 2026-12-27 at 7:00 PM**  \n🌡️ **23.48°C** | ☁️ **Few Clouds**  \n💡 ☁️ Nice conditions for sightseeing.\n\n**Day 2 — 2026-12-28 at 1:00 PM**  \n🌡️ **21.31°C** | ☁️ **Scattered Clouds**  \n💡 ☁️ Nice conditions for sightseeing.",
+ "itinerary": "**Day 1 – Dubai – Arrival & City Highlights**\n\n| Time | Activity | Cost INR |\n|------|----------|----------|\n| 07:00 | Flight: Delhi to Dubai, lands at 09:00 local time | 20000 |\n| 10:00 | Transfer to hotel (taxi) | 800 |\n| 11:30 | Check‑in — Hotel night: Palace Downtown, Dubai | 12000 |\n| 12:30 | Lunch at Al Hallab (Dubai Mall) | 1500 |\n| 14:00 | Visit Burj Khalifa (At The Top) | 3500 |\n| 15:30 | Explore Dubai Mall & Dubai Fountain | 0 |\n| 18:00 | Evening desert safari (incl. dinner) | 4500 |\n| 22:00 | Return to hotel, relax | 0 |\n| **Day 1 total** | | **INR 42,300** |\n\n**Day 2 – Dubai – Morning & Return**\n\n| Time | Activity | Cost INR |\n|------|----------|----------|\n| 08:00 | Breakfast at hotel | 1200 |\n| 09:30 | Walk along Jumeirah Beach | 0 |\n| 11:30 | Quick visit to Souk Al Bahar | 0 |\n| 13:00 | Lunch at Fish Beach Bar & Grill | 1800 |\n| 15:00 | Flight: Dubai to Delhi, lands at 20:00 local time | 0 |\n| **Day 2 total** | | **INR 3,000** |\n\n**Trip total: INR 45,300** (days: 2, hotel nights: 0)",
+ "made": "2026-12-27"
+}

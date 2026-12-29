@@ -1,0 +1,23 @@
+{
+ "trip_request": "Plan a 5 days Jaipur and Udaipur trip from Delhi",
+ "user_message": "Plan a 5 days Jaipur and Udaipur trip from Delhi",
+ "home": "Delhi",
+ "cities": [
+  "Jaipur,IN",
+  "Udaipur,IN"
+ ],
+ "days": 5,
+ "adults": 1,
+ "currency": "INR",
+ "domestic": true,
+ "start_date": "",
+ "live_flight": null,
+ "live_hotels": [],
+ "places": {},
+ "summary": "**Trip Summary:** Enjoy a five-day Rajasthan adventure starting with two nights in Jaipur's historic heart, followed by a scenic drive to Udaipur for two evenings by the lakes. The itinerary blends iconic forts, palaces, and vibrant bazaars with comfortable accommodations and smooth transfers between the two cities.\n\n**Final Recommendations**\n- Book a private AC car for the Jaipur-Udaipur leg to maximize flexibility.\n- Stay in centrally located boutique hotels in Jaipur and lakeside resorts in Udaipur.\n- Pack light layers; evenings can be cool despite daytime comfort.\n- Keep a reusable water bottle and sunscreen handy.",
+ "flight_results": "Google Flights: INR 9,744 round trip for 1 adult.\n- Delhi to Jaipur: 45 min, non-stop, IndiGo 6E 2164, 27 Jan 2027, 07:10 to 07:55\n- Udaipur to Delhi: 1 h 5 min, non-stop, IndiGo 6E 2228, 31 Jan 2027, 13:00 to 14:05",
+ "hotel_results": "Google Hotels, rates for 27 Jan to 31 Jan 2027:\n- Hotel Jaipur Heritage: INR 2,468 per night, rated 4.5\n- Hotel Sarang Palace, Jaipur: INR 4,267, rated 4.5\n- Pearl Palace Heritage, Jaipur: INR 5,354, rated 4.6\n- The Hosteller Bam Udaipur: INR 610, rated 4.6\n- Dreamyard Udaipur: INR 1,081, rated 4.8\n- Ambay Villa, A Luxury Stay, Udaipur: INR 1,541, rated 4.6",
+ "weather_results": "",
+ "itinerary": "### Day 1: Jaipur, Arrival & First Impressions\n| Time | Activity | Cost (INR) |\n|---|---|---|\n| 07:10 | Flight: Delhi to Jaipur, lands at 07:55 local time | 9744 |\n| 08:55 | Airport train or bus from the airport (JAI) to the city | 280 |\n| 10:15 | Hotel check-in | Included |\n| 11:00 | Public transport from the hotel | 70 |\n| 11:30 | Hawa Mahal (entry) | 200 |\n| 13:00 | Lunch at a local dhaba | 500 |\n| 14:30 | Amber Fort, guided tour (entry + guide) | 300 |\n| 18:00 | Public transport back to hotel | 70 |\n| 20:00 | Hotel night: Hotel Jaipur Heritage | 2468 |\n| **Day 1 total** | | **INR 13,632** |\n\n### Day 2: Jaipur, Heritage Exploration\n| Time | Activity | Cost (INR) |\n|---|---|---|\n| 08:30 | Breakfast at hotel (included) | Included |\n| 09:00 | Public transport from the hotel | 70 |\n| 09:30 | Jantar Mantar (entry) | 150 |\n| 11:00 | City Palace complex (entry) | 250 |\n| 13:00 | Lunch: Rajasthani thali | 500 |\n| 14:30 | Albert Hall Museum (entry) | 100 |\n| 17:00 | Walk through Bapu Bazaar (shopping, optional) | Free |\n| 19:00 | Dinner at a rooftop restaurant | 800 |\n| 20:30 | Public transport back to hotel | 70 |\n| 22:00 | Hotel night: Hotel Jaipur Heritage | 2468 |\n| **Day 2 total** | | **INR 4,408** |\n\n### Day 3: Jaipur to Udaipur\n| Time | Activity | Cost (INR) |\n|---|---|---|\n| 08:00 | Private car hire Jaipur → Udaipur (about 6 h) | 2500 |\n| 14:30 | Hotel check-in (Udaipur) | Included |\n| 15:00 | Public transport from the hotel | 70 |\n| 15:30 | Short visit: Lake Pichola boat ride (30 min) | 300 |\n| 17:00 | Sunset at Fateh Sagar Lake (walk) | Free |\n| 19:00 | Dinner at a lakeside eatery | 700 |\n| 20:30 | Public transport back to hotel | 70 |\n| 22:00 | Hotel night: The Hosteller Bam Udaipur | 610 |\n| **Day 3 total** | | **INR 4,250** |\n\n### Day 4: Udaipur, Palaces & Lakes\n| Time | Activity | Cost (INR) |\n|---|---|---|\n| 08:30 | Breakfast at hotel (included) | Included |\n| 09:00 | Public transport from the hotel | 70 |\n| 09:30 | City Palace complex (entry + audio guide) | 350 |\n| 12:00 | Lunch: local restaurant | 500 |\n| 13:30 | Saheliyon-i-Baroda garden (entry) | 100 |\n| 15:00 | Boat ride on Lake Pichola (full circuit) | 400 |\n| 16:30 | Visit Jag Mandir (entry) | 150 |\n| 19:00 | Dinner with Rajasthani cultural show | 1000 |\n| 20:30 | Public transport back to hotel | 70 |\n| 22:00 | Hotel night: The Hosteller Bam Udaipur | 610 |\n| **Day 4 total** | | **INR 3,250** |\n\n### Day 5: Udaipur, Departure\n| Time | Activity | Cost (INR) |\n|---|---|---|\n| 08:30 | Breakfast at hotel (included) | Included |\n| 09:00 | Public transport from the hotel | 70 |\n| 09:30 | Shilpgram crafts village (entry) | 150 |\n| 10:00 | Airport train or bus to the airport (UDR) | 280 |\n| 13:00 | Flight: Udaipur to Delhi, lands at 14:05 local time | Included |\n| **Day 5 total** | | **INR 500** |\n\n**Trip total: INR 26,040** (5 days, 4 hotel nights)",
+ "made": "2026-12-28"
+}

@@ -1,0 +1,80 @@
+{
+ "trip_request": "Plan a complete 7 days Japan trip from Delhi including flights, hotels and sightseeing under 2 lakhs.",
+ "user_message": "Plan a complete 7 days Japan trip from Delhi including flights, hotels and sightseeing under 2 lakhs.",
+ "home": "Delhi",
+ "cities": [
+  "Tokyo,JP"
+ ],
+ "days": 7,
+ "adults": 1,
+ "currency": "INR",
+ "start_date": "",
+ "domestic": false,
+ "airports": {
+  "delhi": "DEL",
+  "tokyo": "HND,NRT"
+ },
+ "landing_shifts": [
+  865,
+  585
+ ],
+ "connecting": {},
+ "live_flight": {
+  "out": {
+   "to": "NRT",
+   "date": "27 Jan 2027",
+   "from": "DEL",
+   "time": "22:45",
+   "shift": 865,
+   "stops": [
+    "HKG"
+   ],
+   "numbers": "CX 698, CX 526",
+   "airlines": "Cathay Pacific",
+   "duration": 655
+  },
+  "back": {
+   "to": "DEL",
+   "date": "02 Feb 2027",
+   "from": "NRT",
+   "time": "14:25",
+   "shift": 585,
+   "stops": [
+    "HKG"
+   ],
+   "numbers": "CX 527, CX 679",
+   "airlines": "Cathay Pacific",
+   "duration": 795
+  },
+  "price": 69544,
+  "adults": 1,
+  "currency": "INR",
+  "return_from": "Tokyo"
+ },
+ "live_hotels": [
+  {
+   "city": "Tokyo",
+   "name": "HOTEL GRAPHY NEZU",
+   "rate": 1896,
+   "rating": 4.3
+  },
+  {
+   "city": "Tokyo",
+   "name": "TOKYO-W-inn Asakusa",
+   "rate": 2318,
+   "rating": 4.4
+  },
+  {
+   "city": "Tokyo",
+   "name": "The Millennials Shibuya",
+   "rate": 5127,
+   "rating": 4.4
+  }
+ ],
+ "summary": "**Trip Summary**  \nA 7‑day Tokyo adventure from Delhi, blending modern cityscapes with cultural gems, museums, and waterfront exploration. You’ll experience the buzz of Shibuya, the tech‑savvy vibes of Odaiba, and the tranquility of Ueno Park, all within a tight, budget‑friendly itinerary.  \n\n**Final Recommendations**  \n- Pack versatile layers for cool evenings and mild days.  \n- Pre‑book train passes (JR Pass or Tokyo Metro) for hassle‑free city travel.  \n- Try local street food (takoyaki, yakitori) to stay on budget.  \n- Carry a portable charger and a Japanese SIM for navigation and communication.\n\n**Budget:** this plan comes to INR 107,784, within your budget of INR 200,000.",
+ "flight_results": "**Google Flights, checked 28 Dec 2026:** INR 69,544 round trip for 1 adult.\n\nDelhi to Tokyo: 10 h 55 min, via HKG\n- 27 Jan 2027, Cathay Pacific (CX 698, CX 526)\n- Leaves DEL at 22:45, lands NRT at 13:10 (+1 day), local times\n\nTokyo to Delhi: 13 h 15 min, via HKG\n- 02 Feb 2027, Cathay Pacific (CX 527, CX 679)\n- Leaves NRT at 14:25, lands DEL at 00:10 (+1 day), local times\n\nNo travel dates were given, so these assume the dates above.\n\n**Time difference:** the time in Tokyo is 3 h 30 min ahead of the departure city.",
+ "hotel_results": "**Google Hotels, checked 28 Dec 2026**, rates for 27 Jan to 02 Feb 2027:\n\n- **HOTEL GRAPHY NEZU**, Tokyo: INR 1,896 per night, rated 4.3\n- **TOKYO-W-inn Asakusa**, Tokyo: INR 2,318 per night, rated 4.4\n- **The Millennials Shibuya**, Tokyo: INR 5,127 per night, rated 4.4",
+ "weather_results": "### 🌤️ Weather in Tokyo\n\n**Current:** 🌡️ 7.74°C | ☁️ Clear Sky\n\n**Recommendation:** 😎 Clear skies — great for exploring!\n\n### 📅 Upcoming Forecast\n\n**Day 1 — 2026-12-28 at 9:00 PM**  \n🌡️ **7.02°C** | ☁️ **Clear Sky**  \n💡 😎 Clear skies — great for exploring!\n\n**Day 2 — 2026-12-29 at 12:00 PM**  \n🌡️ **12.41°C** | ☁️ **Clear Sky**  \n💡 😎 Clear skies — great for exploring!\n\n**Day 3 — 2026-12-30 at 12:00 PM**  \n🌡️ **9.3°C** | ☁️ **Clear Sky**  \n💡 😎 Clear skies — great for exploring!\n\n**Day 4 — 2026-12-31 at 12:00 PM**  \n🌡️ **7.68°C** | ☁️ **Broken Clouds**  \n💡 ☁️ Nice conditions for sightseeing.\n\n**Day 5 — 2027-01-01 at 12:00 PM**  \n🌡️ **16.17°C** | ☁️ **Scattered Clouds**  \n💡 ☁️ Nice conditions for sightseeing.\n\n**Day 6 — 2027-01-02 at 12:00 PM**  \n🌡️ **5.52°C** | ☁️ **Clear Sky**  \n💡 😎 Clear skies — great for exploring!",
+ "itinerary": "**Day 1 – Tokyo – Arrival**  \n\n| Time | Activity | Cost (INR) |\n|------|----------|------------|\n| 22:45 | Flight: Delhi to Tokyo, lands at 13:10 the next day local time | 69544 |\n| **Day 1 total** | | **INR 69,544** |\n\n---\n\n**Day 2 – Tokyo – First Evening**  \n\n| Time | Activity | Cost (INR) |\n|------|----------|------------|\n| 14:10 | Narita Express or Skyliner train from the airport (NRT) to the city | 1670 |\n| 16:30 | Check‑in | Included |\n| 18:00 | Visit Senso‑ji Temple (free entry) | Free |\n| 19:30 | Dinner at local izakaya | 1500 |\n| 21:00 | Taxi back to hotel | 2000 |\n| – | Hotel night: HOTEL GRAPHY NEZU | 1896 |\n| **Day 2 total** | | **INR 7,066** |\n\n---\n\n**Day 3 – Tokyo – Modern Highlights**  \n\n| Time | Activity | Cost (INR) |\n|------|----------|------------|\n| 09:00 | Breakfast (included) | Included |\n| 10:00 | Subway to Shibuya Crossing | 200 |\n| 11:00 | Explore Shibuya Scramble | Free |\n| 12:30 | Sushi lunch | 1800 |\n| 14:00 | teamLab Borderless (Azabudai Hills) entry | 3200 |\n| 16:30 | Coffee break | 500 |\n| 18:00 | Subway back to hotel | 200 |\n| – | Hotel night: HOTEL GRAPHY NEZU | 1896 |\n| **Day 3 total** | | **INR 7,796** |\n\n---\n\n**Day 4 – Tokyo – Cultural Day**  \n\n| Time | Activity | Cost (INR) |\n|------|----------|------------|\n| 09:00 | Breakfast (included) | Included |\n| 10:00 | Visit Meiji Shrine | Free |\n| 12:00 | Ramen lunch | 1200 |\n| 13:30 | Walk Takeshita Street, Harajuku | Free |\n| 15:30 | Subway to Tokyo Tower | 200 |\n| 16:00 | Tokyo Tower observation deck | 1200 |\n| 18:00 | Dinner in Roppongi | 1500 |\n| 20:00 | Taxi back to hotel | 2000 |\n| – | Hotel night: HOTEL GRAPHY NEZU | 1896 |\n| **Day 4 total** | | **INR 7,996** |\n\n---\n\n**Day 5 – Tokyo – Ueno & Museums**  \n\n| Time | Activity | Cost (INR) |\n|------|----------|------------|\n| 09:00 | Breakfast (included) | Included |\n| 10:00 | Subway to Ueno Park | 200 |\n| 10:30 | Tokyo National Museum entry | 1000 |\n| 13:00 | Lunch in Ueno | 1300 |\n| 14:30 | Stroll Ameya‑Yokocho market | Free |\n| 16:30 | Subway return to hotel | 200 |\n| 18:00 | Dinner near hotel | 1500 |\n| 20:00 | Taxi back to hotel | 2000 |\n| – | Hotel night: HOTEL GRAPHY NEZU | 1896 |\n| **Day 5 total** | | **INR 8,096** |\n\n---\n\n**Day 6 – Tokyo – Odaiba Exploration**  \n\n| Time | Activity | Cost (INR) |\n|------|----------|------------|\n| 09:00 | Breakfast (included) | Included |\n| 10:00 | Subway to Odaiba | 200 |\n| 10:30 | Odaiba Seaside Park (free) | Free |\n| 12:00 | Lunch at Odaiba | 1500 |\n| 13:30 | Miraikan (National Museum of Emerging Science) entry | 620 |\n| 17:00 | Subway back to hotel | 200 |\n| 18:30 | Early dinner | 1200 |\n| – | Hotel night: HOTEL GRAPHY NEZU | 1896 |\n| **Day 6 total** | | **INR 5,616** |\n\n---\n\n**Day 7 – Tokyo – Departure**  \n\n| Time | Activity | Cost (INR) |\n|------|----------|------------|\n| 09:00 | Breakfast (included) | Included |\n| 09:40 | Pack & check‑out | Included |\n| 09:55 | Narita Express or Skyliner train to the airport (NRT) | 1670 |\n| 14:25 | Flight: Tokyo to Delhi, lands at 00:10 the next day local time | Included |\n| **Day 7 total** | | **INR 1,670** |\n\n**Trip total: INR 107,784** (days: 7, hotel nights: 5)",
+ "made": "2026-12-28"
+}

@@ -42,13 +42,14 @@ LOW_COST = {"IN", "NP", "LK", "BD", "PK", "TH", "VN", "ID", "PH", "KH", "LA", "M
 SIGHT = re.compile(r"\b(?:visit|palace|museum|temple|shrine|fort|castle|zoo|entry|tickets?)\b", re.I)
 FIRST_TRAIN, LAST_TRAIN = 5 * 60, 23 * 60
 
+HIRED = re.compile(r"\brickshaw|\btuk\W?tuk\b|^\W*drive\b", re.I)
 CITY_RIDE = re.compile(
-    r"\b(?:subway|metro|mrt|tram|train|bus|monorail|taxi|cab|transfer|public transport|ride (?:to|back)"
-    r"|(?:return|back|travel|head) to)\b", re.I
+    r"\brickshaw|\btuk\W?tuk\b|\bsongthaew\b|\b(?:subway|metro|mrt|tram|train|bus|monorail|taxi|cab|transfer|public transport|ride (?:to|back)"
+    r"|(?:return|back|travel|head|drive) to|(?:drive|scooter) from)\b", re.I
 )
-MODE = re.compile(r"\b(?:subway|metro|mrt|tram|train|bus|monorail|taxi|cab|public transport|via|by)\b", re.I)
+MODE = re.compile(r"\bdrive\b|\brickshaw|\btuk\W?tuk\b|\b(?:subway|metro|mrt|tram|train|bus|monorail|taxi|cab|public transport|via|by)\b", re.I)
 TAXI = re.compile(r"\b(?:taxi|cab|private car|chauffeur)\b", re.I)
-TO_HOTEL = re.compile(r"\b(?:return|back)\b.*\bhotel\b|\bto (?:the |your )?hotel\b", re.I)
+TO_HOTEL = re.compile(r"\b(?:return|back)\b.*\bhotel\b|(?:\bto|→|->)\s*(?:the |your )?hotel\b", re.I)
 AT_HOTEL = re.compile(
     r"\b(?:at|in)\W+(?:the |your )?hotel\b(?! or)|\bhotel breakfast\b|check\W?(?:in|out)\b"
     r"|^\W*breakfast\W*(?:\(.*)?$", re.I
@@ -62,7 +63,8 @@ PAUSE = re.compile(
     r"|snacks?|coffee|tea|walk|stroll|rest"
     r"|relax|free time|pack)\b", re.I
 )
-NAMED = re.compile(r"\b(?:in|at|near|around|inside)\s+(?:the\s+|an?\s+)?[A-Z]|\b(?:[Ww]alk|[Ss]troll)\s+[A-Z]")
+NAMED = re.compile(r"\b(?:in|at|near|around|inside)\s+(?:the\s+|an?\s+)?\**[A-Z]|\b(?:[Ww]alk|[Ss]troll)\s+\**[A-Z]")
+MEAL_ROW = re.compile(r"^\W*(?:\w+ )?(?:breakfast|brunch|lunch|dinner|supper)\b(?! cruise)", re.I)
 FETCHED = re.compile(r"\bpick\W?up\b|(?<!night )\bsafari\b|\btour\b|\bday trip\b", re.I)
 WALK_TO = re.compile(r"^\W*(?:\w+ )?walk (?:to|back)\b", re.I)
 WITH_TICKET = re.compile(r"\bticket|\bentry\b|\bentrance (?:fee|charge)|\badmission\b|\+", re.I)
@@ -90,12 +92,15 @@ def minutes_to(airport: str) -> int:
 
 def level(cities: list) -> float:
     """What rides cost in these countries, compared with the usual fares."""
-    countries = {city.rpartition(",")[2].strip().upper() for city in cities}
+    # A road trip adds the home city, which has no country code.
+    countries = {city.rpartition(",")[2].strip().upper() for city in cities if "," in city}
     return 0.4 if countries and countries <= LOW_COST else 1
 
 
 def city_ride(activity: str) -> bool:
-    return bool(CITY_RIDE.search(TICKET_NOTE.sub("", activity)))
+    # "Dinner at a wharf (city branch, public transport)" is a meal.
+    # And "Hotel night: Townhouse Bus Terminal" is a hotel.
+    return not MEAL_ROW.search(activity) and "hotel night" not in activity.lower() and bool(CITY_RIDE.search(TICKET_NOTE.sub("", activity)))
 
 
 def timed(line: str) -> int | None:
@@ -106,12 +111,13 @@ def timed(line: str) -> int | None:
 def airport_rides(
     itinerary: str, home: str, shift: int | None, airports: tuple[str, str],
     adults: int = 1, taxi: bool = False, early: int = 180, ride: int = 0,
-    cities: list = (), codes: dict | None = None,
+    cities: list = (), codes: dict | None = None, real: tuple = (None, None),
 ) -> str:
     """Write the rides from and to the airport: a real fare, and early enough.
     Runs after add_landings. airports: where the trip lands and flies home from.
     ride: minutes to the airport on the way home, if the last city is far from it.
-    codes: the airports by city, for the flights in between."""
+    codes: the airports by city, for the flights in between.
+    real: Google's minutes between the hotel and each of the two airports."""
     rate = PER_USD.get(trip_currency(itinerary))
     if not rate or not home:
         return itinerary
@@ -129,14 +135,24 @@ def airport_rides(
     if not flights:
         return itinerary
 
-    def row(code: str, at: int, route: str, minutes: int = 0) -> str:
+    real = [None if code in AIRPORTS else way for code, way in zip(airports, real)]
+    # Nobody spends 45 minutes more on the bus with luggage.
+    by_cab = [bool(way) and (taxi or not way["public"] or way["public"] > way["taxi"] + 45) for way in real]
+    lasts = [
+        way["taxi" if cab else "public"] if way else max(minutes_to(code), extra)
+        for way, cab, code, extra in zip(real, by_cab, airports, (0, ride))
+    ]
+
+    def row(code: str, at: int, route: str, minutes: int = 0, way: dict | None = None, cab_only: bool = False) -> str:
         train, fare, cab, usual = AIRPORTS.get(code, OTHER)
+        if way:
+            train, cab, minutes = "Public transport", cab * max(way["taxi"], 15) / usual, 0
         if code not in AIRPORTS:
             fare, cab = fare * level(cities), cab * level(cities)
         if minutes > usual * 1.5:  # from another city
             train, fare, cab = "Train or bus", fare * minutes / usual, cab * minutes / usual
         name = f"the airport ({code})" if code else "the airport"
-        if taxi or not FIRST_TRAIN <= at <= LAST_TRAIN:
+        if taxi or cab_only or not FIRST_TRAIN <= at <= LAST_TRAIN:
             train, cost = "Taxi", cab * -(-adults // 4)
         else:
             cost = fare * adults
@@ -165,7 +181,7 @@ def airport_rides(
     if re.search(rf"(?i)\bto (?:new )?{city}\b", split_row(days[n][i])[1]):
         flights.pop()
         code, leaves = airports[1], timed(days[n][i])
-        leave = (leaves - early - max(minutes_to(code), ride)) // 5 * 5
+        leave = (leaves - early - lasts[1]) // 5 * 5
         before, flight = days[n][:i], days[n][i:]
         if leave < 0:  # already the evening before
             before = [line for line in before if timed(line) is None]
@@ -184,7 +200,7 @@ def airport_rides(
             kept.append(line)
         while kept and not kept[-1].strip():
             kept.pop()
-        days[n] = [*kept, row(code, leave, "to {}", ride), *flight]
+        days[n] = [*kept, row(code, leave, "to {}", ride, real[1], by_cab[1]), *flight]
 
     if flights and shift is not None:
         n, i = flights[0]
@@ -202,7 +218,7 @@ def airport_rides(
                 (j for j in tables if timed(lines[j]) is not None), tables[-1] + 1 if tables else 0
             )
             start = min(lands % DAY + AIRPORT, DAY - 1)
-            free = start + minutes_to(code)
+            free = start + lasts[0]
             rest = "\n".join(lines[top:]).lower()
             check_in = None
             if "hotel night" in rest and not re.search(r"check\W?in\b", rest):
@@ -228,7 +244,7 @@ def airport_rides(
                     free += 15
                 kept.append(line)
             if top:
-                days[n] = [*lines[:top], row(code, start, "from {} to the city"), *filter(None, [check_in]), *kept]
+                days[n] = [*lines[:top], row(code, start, "from {} to the city", 0, real[0], by_cab[0]), *filter(None, [check_in]), *kept]
     return "".join("\n".join(lines) for lines in days)
 
 
@@ -334,6 +350,7 @@ def price_rides(itinerary: str, cities: list, adults: int = 1, taxi: bool = Fals
         cost
         for i in rides
         if not TAXI.search(lines[i])
+        and not HIRED.search(split_row(lines[i])[1])
         and not WITH_TICKET.search(lines[i])
         and "airport" not in lines[i].lower()
         and (cost := read_cost(last_cell(lines[i]), ""))

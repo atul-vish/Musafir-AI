@@ -13,9 +13,10 @@ from datetime import date, datetime, timedelta
 
 import httpx
 
+from .costs import read_cost
 from .flights import DAY, FLIGHT, as_hours, day_city, join_row, read_time, split_row
 from .checks import split_days
-from .rides import FIRST_TRAIN, minutes_to
+from .rides import FIRST_TRAIN, PER_USD, minutes_to
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +52,16 @@ async def search(**params) -> dict | None:
         del cache[next(iter(cache))]
     cache[key] = data
     return data
+
+
+def exchange(source: str, target: str) -> float:
+    """How much of target one unit of source is worth, roughly."""
+    if source == target or not source or not target:
+        return 1
+    if source not in PER_USD or target not in PER_USD:
+        logger.warning("No exchange rate from %s to %s", source, target)
+        return 1
+    return PER_USD[target] / PER_USD[source]
 
 
 def trip_dates(start_date: str, days: int) -> tuple[date, date, bool]:
@@ -113,6 +124,8 @@ def one_way(option: dict) -> dict:
         "stops": [layover.get("id", "") for layover in option.get("layovers", [])],
         "from": segments[0]["departure_airport"]["id"],
         "to": segments[-1]["arrival_airport"]["id"],
+        "from_name": segments[0]["departure_airport"].get("name", ""),
+        "to_name": segments[-1]["arrival_airport"].get("name", ""),
         "date": f"{leaves:%d %b %Y}",
     }
 
@@ -212,8 +225,44 @@ def apply_flights(itinerary: str, found: dict, origin: str, home: str) -> str:
 NEXT_CITY = re.compile(r"Sharjah|Ajman|Johor", re.I)
 
 
+# Google calls hostels hotels, so go by what their name or description says.
+# shortcut: chains that say it in neither are listed by hand. Add one when it shows up.
+HOSTEL = re.compile(
+    r"hostel|poshtel|\bdorms?\b|dormitor|\bcapsules?\b|\bpods?\b|backpack|\bbunks?\b"
+    r"|zostel|gostops|dreamyard|madpackers|\bmillennials\b", re.I
+)
+BED = 8  # dollars a night. Below that it is a bed in a shared room, not a room.
+
+
+def asks_hostel(request: str) -> bool:
+    wanted = re.sub(r"(?i)\b(?:no|not|without|avoid)\s+(?:\w+\s+){0,2}?(?:hostel|dorm|capsule)\w*", "", request)
+    return bool(re.search(r"(?i)hostel|\bdorm|backpack|capsule", wanted))
+
+
+def minutes(text: str) -> int:
+    """"1 hr 16 min" as minutes."""
+    hours, rest = re.search(r"(\d+)\s*hr", text or ""), re.search(r"(\d+)\s*min", text or "")
+    return (int(hours[1]) * 60 if hours else 0) + (int(rest[1]) if rest else 0)
+
+
+def about(hotel: dict) -> dict:
+    """What the rides and meals need to know: where it is, whether breakfast is
+    free, and the minutes to the airport."""
+    at = hotel.get("gps_coordinates") or {}
+    airports = {}
+    for place in hotel.get("nearby_places", []):
+        ways = {t.get("type"): minutes(t.get("duration")) for t in place.get("transportations", [])}
+        if "airport" in place.get("name", "").lower() and ways.get("Taxi"):
+            airports[place["name"]] = {"taxi": ways["Taxi"], "public": ways.get("Public transport", 0)}
+    return {
+        "at": [at["latitude"], at["longitude"]] if "latitude" in at and "longitude" in at else None,
+        "breakfast": "Free breakfast" in hotel.get("amenities", []),
+        "airports": airports,
+    }
+
+
 async def city_hotels(
-    city: str, start: date, end: date, currency: str, adults: int, luxury: bool
+    city: str, start: date, end: date, currency: str, adults: int, luxury: bool, hostel: bool = False
 ) -> list[dict]:
     data = await search(
         engine="google_hotels",
@@ -231,8 +280,13 @@ async def city_hotels(
                 continue
             rating = hotel.get("overall_rating") or 0
             found.append(
-                {"name": hotel["name"], "city": city, "rate": round(rate), "rating": rating}
+                {"name": short_name(hotel["name"]), "city": city, "rate": round(rate), "rating": rating}
+                | about(hotel)
+                | {"shared": bool(HOSTEL.search(f"{hotel['name']} {hotel.get('description')}"))
+                   or rate < BED * PER_USD.get(currency, 0)}
             )
+    if not hostel:
+        found = [hotel for hotel in found if not hotel["shared"]] or found
     good = [hotel for hotel in found if hotel["rating"] >= 4] or found
     # The cheapest well-rated ones, or the best-rated if luxury was asked for.
     order = (lambda h: -h["rating"]) if luxury else (lambda h: h["rate"])
@@ -240,18 +294,24 @@ async def city_hotels(
 
 
 async def hotels(
-    cities: list, start: date, end: date, currency: str, adults: int, luxury: bool
+    cities: list, start: date, end: date, currency: str, adults: int, luxury: bool, hostel: bool = False
 ) -> list[dict]:
     """Up to three hotels for each city, or nothing if any city has none."""
     found = await asyncio.gather(
-        *(city_hotels(c, start, end, currency, adults, luxury) for c in cities)
+        *(city_hotels(c, start, end, currency, adults, luxury, hostel) for c in cities)
     )
     return [hotel for city in found for hotel in city] if all(found) else []
 
 
+def short_name(name: str) -> str:
+    """Some listings carry an advert after the name."""
+    return name.split("|")[0].strip() or name
+
+
 def hotel_section(found: list, currency: str, start: date, end: date) -> str:
     rows = [
-        f"- **{h['name']}**, {h['city']}: {currency} {h['rate']:,} per night"
+        f"- **{h['name']}**" + ("" if h["name"].endswith(f", {h['city']}") else f", {h['city']}")
+        + f": {currency} {h['rate']:,} per night"
         + (f", rated {h['rating']}" if h["rating"] else "")
         for h in found
     ]
@@ -261,6 +321,10 @@ def hotel_section(found: list, currency: str, start: date, end: date) -> str:
     )
 
 
+CHECK = re.compile(
+    r"^\W*((?i:check)\W?(?i:in|out))\b(?!.*\b(?i:and|then|breakfast|lunch|dinner|rest)\b)"
+    r"(?:\s+[^,;+&(]+(?:, [A-Z][\w ]*)?)?(?:\s*\(.*)?$"
+)
 NIGHT = re.compile(r"(?i)\|\W*hotel night\s*:\s*([^|]+)")
 
 
@@ -287,8 +351,24 @@ def apply_hotels(itinerary: str, found: list) -> str:
         ):
             last = next((h for h in here if plain(h["name"]) in plain("".join(days[:number]))), here[0])
             lines.insert(rows[-1] + 1, join_row(["23:00", f"Hotel night: {last['name']}", "0"]))
+        night = NIGHT.search("\n".join(lines))
+        named = plain(night[1]) if night else ""
+        booked = next((h["name"] for h in here or found if named and (named in plain(h["name"]) or plain(h["name"]) in named)), "")
+        short = re.split(r"\s*(?:[,|:–]|\s-|-\s)", booked)[0]
+        own = re.compile(rf"\b(?:the )?{re.escape(short)}\b", re.I) if len(short.split()) > 1 else None
+        sleeps = bool(night)
+        paid = here or found or any(NIGHT.search(line) and read_cost(split_row(line)[2], "") for line in lines)
         for i, line in enumerate(lines):
             cells = split_row(line)
+            if sleeps and paid and cells and re.match(r"\W*check\W?in\b", cells[1], re.I) and read_cost(cells[2], "") != 0:
+                # The night has its own row.
+                cells = [cells[0], re.sub(r"\s*\([^)]*\b(?:room|night)\b[^)]*\)", "", cells[1]), "0"]
+                lines[i] = join_row(cells)
+            if found and cells and (check := CHECK.match(cells[1])):  # it can name another hotel
+                where = "at hotel" if check[1].lower().endswith("in") else "from the hotel"
+                lines[i] = join_row([cells[0], f"{check[1]} {where}", *cells[2:]])
+            elif cells and own and not NIGHT.search(line):  # "Dinner at Ambay Villa"
+                lines[i] = join_row([cells[0], own.sub("the hotel", cells[1]), *cells[2:]])
             night = NIGHT.search(line) if cells else None
             if not night:
                 continue
@@ -301,3 +381,16 @@ def apply_hotels(itinerary: str, found: list) -> str:
                 lines[i] = join_row([cells[0], f"Hotel night: {match['name']}", str(match["rate"])])
         days[number] = "\n".join(lines)
     return "".join(days)
+
+
+def airport_ways(itinerary: str, found: list, flight: dict | None) -> tuple:
+    """Google's minutes from the first and the last night's hotel to the airports of
+    the flights there and back, or None where it does not say."""
+    nights = [plain(night) for night in NIGHT.findall(itinerary)]
+    if not flight or not nights:
+        return None, None
+
+    def way(night: str, airport: str) -> dict | None:
+        return next((h["airports"].get(airport) for h in found if plain(h["name"]) == night), None)
+
+    return way(nights[0], flight["out"]["to_name"]), way(nights[-1], flight["back"]["from_name"])

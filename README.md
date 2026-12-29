@@ -138,6 +138,9 @@ pip install pytest
 python -m pytest tests
 ```
 
+`tests/trips/` holds real plans with their known mistakes. The tests put each one
+together again with the current code and fail if a new mistake appears.
+
 ## API
 
 | Endpoint | What it does |
@@ -165,6 +168,15 @@ then the complete plan.
 - Trips within one country go by train, bus or car if that takes up to 6 hours
   each way, or up to 14 if you ask for it. Those times and fares are AI
   estimates. A trip that is short in only one direction flies both ways.
+- **Local rides:** their distances come from positions that the AI lists, so they are rough.
+  A place it does not list gets no ride of its own.
+- **Road trips** drive there and back. Distances are 1.3 times the straight line, and
+  the car costs a fixed amount per km.
+  Stops in India come from a list of towns in `musafir/road.py`; elsewhere the AI names them.
+- **Opening hours** are not looked up. Forts, museums and similar sights are just not
+  visited after 17:30.
+- **Weekly markets** move to their weekday, or are left out if no day of the stay fits.
+  The app only knows the day if the name says so, or for a few well-known markets.
 
 ## Project layout
 
@@ -177,9 +189,12 @@ then the complete plan.
 | `musafir/weather.py` | The weather section |
 | `musafir/flights.py` | Time differences and landing times |
 | `musafir/land.py` | Trains, buses and cars for short trips |
+| `musafir/road.py` | Road trips: stops, drives and the car's cost |
 | `musafir/moves.py` | Rides and hotel nights between cities |
+| `musafir/schedule.py` | Local rides by distance, meals and market days |
 | `musafir/costs.py`, `musafir/budget.py` | Trip totals and the budget check |
 | `musafir/checks.py` | Missing days, train fares, repeated hotels, defunct airlines |
+| `musafir/checker.py` | The last check: marks every row of a finished plan that breaks a rule |
 | `musafir/llm.py` | Model settings, rate-limit waits, cut-off answers |
 | `vercel.json` | Vercel settings |
 | `templates/`, `static/` | The web page |
