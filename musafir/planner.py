@@ -48,7 +48,7 @@ SAFARI = re.compile(r"(?i)\bdesert\b.{0,20}?\bsafari\b")
 DESERT = re.compile(r"(?i)^(?:dubai|abu dhabi|sharjah|ras al khaimah|doha|jaisalmer)\b")  # where one is sold
 SAFARI_PRICE = 45  # dollars a head, with dinner
 TOWNS = {"panaji", "panjim", "old goa", "goa"}  # too vague to visit, as is a city of the trip
-NOT_SIGHTS = re.compile(r"(?i)\b(?:airport|station|hotel|restaurant|caf[eé])\b")
+NOT_SIGHTS = re.compile(r"(?i)\b(?:airport|station|hotel|restaurant|caf[eé]|information cent(?:er|re))\b")
 CLOSED = re.compile(r"(?i)daikanransha|palette town|venusfort|oedo onsen|robot restaurant")
 SPECIAL_DAYS = {r"anjuna flea": {2}, r"arpora.*market|market.*arpora": {5}, r"chatuchak": {5, 6}}
 
@@ -59,6 +59,8 @@ HOURS = {
     r"meiji (?:jingu|shrine)": {"closes": 16 * 60 + 20},  # January; a little later from February
     r"shinjuku gyoen": {"opens": 9 * 60, "closes": 16 * 60 + 30, "closed": [0]},
 }
+# Shut for a while: the first and last day of the closure.
+SHUT = {r"miraikan|emerging science": (date(2026, 10, 1), date(2027, 4, 22))}
 
 
 def stated(item: dict, opens: int, closes: int) -> tuple[int, int, list]:
@@ -476,6 +478,7 @@ def schedule(state: dict, places: list, start: date | None) -> tuple[str, dict]:
             mode, minutes, cost = airport(trip, city, ((trip.flight or {}).get("out") or {}).get("to", ""))
             arrive = day.add(late + 45, f"{mode} from the airport to the city", cost) + minutes
             free = settle(day, arrive)
+            day.lunch = arrive > 14 * 60  # eaten on the way
             late = None
         else:
             free = 7 * 60
@@ -561,7 +564,15 @@ def build(state: dict, places: list) -> tuple[str, dict]:
         from .live import trip_dates
 
         start = trip_dates(state.get("start_date"), state.get("days"))[0]
+    if start:
+        places = [p for p in places if not any(
+            first <= start + timedelta(days=(state.get("days") or 5) - 1) and start <= last and re.search(pattern, p["name"], re.I)
+            for pattern, (first, last) in SHUT.items()
+        )]
     for place in places:
+        winter = (11, 12, 1, 2) if place["at"][0] > 0 else (5, 6, 7, 8)
+        if start and place["kind"] in ("park", "beach") and abs(place["at"][0]) > 30 and start.month in winter:
+            place["closes"] = min(place["closes"], 17 * 60)  # dark early
         for pattern, open_on in SPECIAL_DAYS.items():
             if re.search(pattern, place["name"], re.I):
                 place["closed"] = sorted(set(range(7)) - open_on)

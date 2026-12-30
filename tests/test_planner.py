@@ -299,3 +299,36 @@ def test_known_hours_are_applied(name, fields):
     places = planner.read(json.dumps({"places": listed}), ["Tokyo,JP"])
     planner.build(state, places)
     assert {key: places[0][key] for key in fields} == fields
+
+
+def tokyo(names: list, date_: str = "29 Jan 2027") -> str:
+    listed = [{"name": n, "city": "Tokyo", "kind": k, "lat": 35.68 + i / 500, "lon": 139.76, "minutes": 120, "opens": "05:00", "closes": "23:00"} for i, (n, k) in enumerate(names)]
+    state = {
+        "cities": ["Tokyo,JP"], "days": 7, "adults": 1, "home": "Delhi", "currency": "INR",
+        "trip_request": "7 days in Tokyo", "landing_shifts": [865], "live_hotels": [],
+        "live_flight": {"price": 76000, "out": {"date": date_, "time": "22:45", "shift": 865, "to": "NRT"},
+                        "back": {"time": "14:25", "from": "NRT"}},
+    }
+    return planner.build(state, planner.read(json.dumps({"places": listed}), ["Tokyo,JP"]))[0]
+
+
+def test_a_museum_shut_for_refurbishment_is_left_out_until_it_reopens():
+    miraikan = [("National Museum of Emerging Science and Innovation", "museum")]
+    assert "Emerging Science" not in tokyo(miraikan)
+    assert "Emerging Science" in tokyo(miraikan, "10 May 2027")
+
+
+def test_no_lunch_in_the_late_afternoon_after_landing():
+    day = re.split(r"\*\*Day \d+ –", tokyo([("Ameyoko", "market")]))[2]
+    assert "Lunch" not in day
+
+
+def test_a_park_is_not_visited_after_dark_in_winter():
+    parks = [(f"Park {c}", "park") for c in "ABCDEFGHIJKLMNOPQR"]
+    for line in tokyo(parks).split("\n"):
+        assert "Explore" not in line or line[2:7] <= "15:00"  # two hours, out by 17:00
+
+
+def test_an_information_centre_is_not_a_sight():
+    listed = [{"name": "Asakusa Culture and Tourist Information Center", "city": "Tokyo", "lat": 35.7, "lon": 139.8}]
+    assert planner.read(json.dumps({"places": listed}), ["Tokyo,JP"]) == []
