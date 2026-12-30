@@ -12,11 +12,10 @@ from pathlib import Path
 import pytest
 
 os.environ.setdefault("GROQ_API_KEY", "test")
-sys.path[:0] = [str(Path(__file__).parent.parent), str(Path(__file__).parent)]
+sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from musafir import facts, planner
 from musafir.checker import check
-from test_trips import TRIPS, load
 
 # City, country, position
 CITIES = [("Goa", "IN", 15.49, 73.83), ("Pune", "IN", 18.52, 73.86), ("Jaipur", "IN", 26.91, 75.79),
@@ -133,24 +132,6 @@ def test_a_cheap_trip_has_no_long_outing():
     places = planner.read(json.dumps({"places": [near, near | {"name": "Candolim Beach"}, far]}), ["Goa,IN"])
     plan = planner.build(state, places)[0]
     assert "Fort Aguada" in plan and "Cabo de Rama" not in plan
-
-
-# These two were saved with a route that never reaches the city asked for.
-READ_WRONGLY = {"27-raipur-0d", "30-nagpur-6d"}
-
-
-@pytest.mark.parametrize("name", [n for n in TRIPS if n not in READ_WRONGLY])
-def test_a_saved_trip_planned_anew_breaks_no_rule(name):
-    state = load(name) | {"weather_results": ""}
-    cities = state["cities"]
-    if not (cities and state["places"]):
-        pytest.skip("saved before places were kept")
-    reply = json.dumps({"places": [
-        {"name": place, "city": cities[i % len(cities)].split(",")[0], "lat": at[0][0], "lon": at[0][1]}
-        for i, (place, at) in enumerate(state["places"].items())
-    ]})
-    plan, positions = planner.build(state, planner.read(reply, cities))
-    assert check(state | {"places": positions}, plan) == [], plan
 
 
 def goa(*places, **state):

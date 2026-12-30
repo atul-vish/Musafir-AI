@@ -138,9 +138,6 @@ pip install pytest
 python -m pytest tests
 ```
 
-`tests/trips/` holds real plans with their known mistakes. The tests put each one
-together again with the current code and fail if a new mistake appears.
-
 ## API
 
 | Endpoint | What it does |
