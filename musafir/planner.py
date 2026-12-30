@@ -53,6 +53,25 @@ CLOSED = re.compile(r"(?i)daikanransha|palette town|venusfort|oedo onsen|robot r
 SPECIAL_DAYS = {r"anjuna flea": {2}, r"arpora.*market|market.*arpora": {5}, r"chatuchak": {5, 6}}
 
 
+# Hours the map and the AI often get wrong.
+HOURS = {
+    r"tsukiji.*market": {"closes": 14 * 60, "closed": [6]},
+    r"meiji (?:jingu|shrine)": {"closes": 16 * 60 + 20},  # January; a little later from February
+    r"shinjuku gyoen": {"opens": 9 * 60, "closes": 16 * 60 + 30, "closed": [0]},
+}
+
+
+def stated(item: dict, opens: int, closes: int) -> tuple[int, int, list]:
+    """The opening hours and closed days the AI gives, where they make sense."""
+    found = [read_time(str(item.get(key) or "")) for key in ("opens", "closes")]
+    if None not in found and found[0] < found[1]:
+        opens, closes = found
+    days = item.get("closed") if isinstance(item.get("closed"), list) else []
+    week = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+    closed = sorted({week.index(str(d)[:3].lower()) for d in days if str(d)[:3].lower() in week})
+    return opens, closes, closed if len(closed) < 7 else []
+
+
 def prompt(trip_request: str, days: int, cities: list, weather: str, road: dict | None = None) -> str:
     wanted = round(max(1, days) * 3 * 1.5)
     if road:  # nothing is seen on the days of the long drives
@@ -73,10 +92,12 @@ Weather: {weather[:600]}
 Reply with JSON only, {wanted} places or a few less, the best first, spread over
 the cities:
 {{"places": [{{"name": "Fort Aguada", "city": "Goa", "kind": "sight",
-  "minutes": 90, "price_usd": 0, "lat": 15.4920, "lon": 73.7737}}]}}
+  "minutes": 90, "price_usd": 0, "lat": 15.4920, "lon": 73.7737,
+  "opens": "09:30", "closes": "18:00", "closed": []}}]}}
 
 kind is one of {", ".join(KINDS)}. price_usd is the entry price for one adult, 0
-if it is free. Where a desert safari is sold, include
+if it is free. opens and closes are the hours in the month of the visit, and
+closed lists the weekdays it is shut, such as ["Monday"]. Where a desert safari is sold, include
 one named "Desert Safari". Name only places that exist and are open. No restaurants, hotels,
 stations or airports, and no whole town or district.
 """
@@ -118,8 +139,9 @@ def read(reply: str, cities: list) -> list:
                 continue
             kind = "safari"
         opens, closes = KINDS.get(kind, (15 * 60, 21 * 60))
+        opens, closes, closed = stated(item, opens, closes)
         places.append({
-            "name": name, "city": city, "kind": kind, "at": at, "opens": opens, "closes": closes, "closed": [],
+            "name": name, "city": city, "kind": kind, "at": at, "opens": opens, "closes": closes, "closed": closed,
             "minutes": int(min(240, max(30, number(item.get("minutes"), 90)))),
             "usd": min(MOST.get(kind, 40), max(0, number(item.get("price_usd")))), "source": "estimate",
         })
@@ -304,7 +326,8 @@ def airport(trip: Trip, city: str, code: str) -> tuple[str, int, str]:
     ways = next(iter((trip.hotel(city).get("airports") or {}).values()), {})
     cab = trip.cab or trip.level < 1
     usd = taxi * trip.level * -(-trip.adults // 4) if cab else public * trip.level * trip.adults
-    minutes = ways.get("taxi" if cab else "public") or minutes
+    if code not in AIRPORTS:  # the hotel listing can name another airport than the flight's
+        minutes = ways.get("taxi" if cab else "public") or minutes
     return "Taxi" if cab else "Public transport", minutes, trip.money(usd)
 
 
@@ -551,6 +574,9 @@ def build(state: dict, places: list) -> tuple[str, dict]:
             }]
     for place in places:
         place.update(CORRECTED.get(place["name"], {}))
+        for pattern, hours in HOURS.items():
+            if re.search(pattern, place["name"], re.I):
+                place.update(hours)
     stay_in = set()  # towns that no day trip could reach
     for _ in range(6):
         shown, moved = day_trips(state, places, stay_in)

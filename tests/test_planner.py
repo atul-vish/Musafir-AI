@@ -270,3 +270,32 @@ def test_the_summary_is_not_given_the_weather_of_other_dates():
     weather = "Current: 30°C warm\n\n*This is the forecast for the coming days. Your trip starts on 29 Jan 2027, so check again a few days before.*"
     text = summary_prompt("Japan", "", weather)
     assert "30°C" not in text and "29 Jan 2027" in text
+
+
+def test_a_known_airport_ride_is_not_taken_from_the_hotel_listing():
+    hotel = {"city": "Tokyo,JP", "name": "Inn", "rate": 1800, "airports": {"Haneda": {"taxi": 230, "public": 235}}}
+    state = trip(0)[1] | {"cities": ["Tokyo,JP"], "live_hotels": [hotel]}
+    assert planner.airport(planner.Trip(state), "Tokyo,JP", "NRT")[1] == 90
+    assert planner.airport(planner.Trip(state), "Tokyo,JP", "XXX")[1] == 235
+
+
+def test_the_hours_and_closed_days_the_ai_states_are_kept():
+    listed = [{"name": "City Gallery", "city": "Goa", "lat": 15.5, "lon": 73.8,
+               "opens": "10:00", "closes": "16:00", "closed": ["Monday", "Tue"]},
+              {"name": "Old Fort", "city": "Goa", "lat": 15.5, "lon": 73.9, "opens": "late", "closed": "never"}]
+    gallery, fort = planner.read(json.dumps({"places": listed}), ["Goa,IN"])
+    assert (gallery["opens"], gallery["closes"], gallery["closed"]) == (600, 960, [0, 1])
+    assert (fort["opens"], fort["closes"], fort["closed"]) == (*planner.KINDS["sight"], [])
+
+
+@pytest.mark.parametrize("name, fields", [
+    ("Tsukiji Outer Market", {"closes": 14 * 60, "closed": [6]}),
+    ("Meiji Jingu Shrine", {"closes": 16 * 60 + 20}),
+    ("Shinjuku Gyoen National Garden", {"closes": 16 * 60 + 30, "closed": [0]}),
+])
+def test_known_hours_are_applied(name, fields):
+    listed = [{"name": name, "city": "Tokyo", "lat": 35.68, "lon": 139.7}]
+    state = trip(0)[1] | {"cities": ["Tokyo,JP"], "days": 3, "live_hotels": []}
+    places = planner.read(json.dumps({"places": listed}), ["Tokyo,JP"])
+    planner.build(state, places)
+    assert {key: places[0][key] for key in fields} == fields
