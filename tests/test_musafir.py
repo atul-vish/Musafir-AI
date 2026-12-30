@@ -2565,3 +2565,39 @@ def test_an_indian_cathedral_has_no_entry_fee():
     text = tour_hours(city_day(4, "Goa", ("09:00", "Basilica of Bom Jesus (entry)", 30),
                                ("11:00", "Basilica museum ticket", 50), SAFARI_DAY[-1]), ["Goa,IN"])
     assert "| 09:00 | Basilica of Bom Jesus | Free |" in text and "museum ticket | 50" in text
+
+
+def test_the_new_planner_builds_the_days_from_the_ais_places(replies, monkeypatch):
+    from musafir import agent
+
+    monkeypatch.setattr(agent, "NEW_PLANNER", True)
+    monkeypatch.delenv("GEOAPIFY_API_KEY", raising=False)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    replies["day-by-day"][:] = [json.dumps({"places": [
+        {"name": "Burj Khalifa", "city": "Dubai", "lat": 25.197, "lon": 55.274, "price_usd": 45},
+        {"name": "Dubai Mall", "city": "Dubai", "lat": 25.198, "lon": 55.279, "kind": "market"},
+    ]})]
+    state = plan("3 days in Dubai")
+    assert "Visit Burj Khalifa" in state["itinerary"] and "Day 3" in state["itinerary"] and state["problems"] == []
+    assert any("Suggest places" in p for p in replies["prompts"])
+
+
+def test_the_new_planner_asks_again_and_says_so_when_there_are_no_places(replies, monkeypatch):
+    from musafir import agent
+
+    monkeypatch.setattr(agent, "NEW_PLANNER", True)
+    replies["day-by-day"][:] = ["no idea"]
+    replies["missing from"][:] = ["still no idea"]
+    state = plan("3 days in Dubai")
+    assert "could not get places to visit" in state["itinerary"]
+
+
+def test_a_fault_in_the_new_planner_shows_a_message_not_an_error(replies, monkeypatch):
+    from musafir import agent, planner
+
+    def broken(*_):
+        raise KeyError("boom")
+
+    monkeypatch.setattr(agent, "NEW_PLANNER", True)
+    monkeypatch.setattr(planner, "build", broken)
+    assert "could not build this plan" in plan("3 days in Dubai")["itinerary"]

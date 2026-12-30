@@ -33,7 +33,7 @@ from google.adk import Agent, Context, Workflow
 from google.adk.workflow import JoinNode, RetryConfig, node
 from google.genai import types
 
-from . import live, tools
+from . import facts, live, planner, tools
 from .budget import check_budget, read_budget, remove_claims
 from .checker import check, check_summary, mark
 from .checks import (
@@ -80,6 +80,9 @@ from .tours import tour_hours
 from .weather import format_weather
 
 logger = logging.getLogger(__name__)
+
+# The new planner: the AI only suggests places, and code builds the days.
+NEW_PLANNER = os.getenv("MUSAFIR_PLANNER") == "new"
 
 # Groq's per-minute limits are easy to hit, so wait and try again.
 RETRY = RetryConfig(
@@ -808,6 +811,8 @@ def itinerary_prompt(
     road: dict | None,
     home: str,
 ) -> str:
+    if NEW_PLANNER:
+        return planner.prompt(trip_request, days, cities, weather_results, road)
     length = (
         f"\nThe trip is exactly {days} days: write Day 1 to Day {days}, "
         f"with the {'journey' if land else 'flight'} home on Day {days}."
@@ -947,6 +952,7 @@ Nothing after that.
 
 itinerary_agent = llm_agent(
     "itinerary_agent",
+    "You suggest places to visit and reply only with JSON." if NEW_PLANNER else
     "You are an expert travel planner who writes ONLY day-by-day itinerary "
     "tables — never overviews, budget summaries, checklists, or wrap-ups.",
     max_tokens=6000,
@@ -964,11 +970,26 @@ fixer_agent = llm_agent(
 )
 
 
+async def candidates(ctx: Context, reply: str, trip_request: str, days: int, cities: list) -> list:
+    """The suggested places, confirmed on the map. Asked for once more if the reply is unusable."""
+    places = planner.read(reply, cities)
+    if not places:
+        try:
+            again = planner.prompt(trip_request, days, cities, "", ctx.state.get("road"))
+            places = planner.read(await ctx.run_node(fixer_agent, node_input=again), cities)
+        except Exception:
+            logger.exception("Could not get places")
+    return await facts.confirm(places)
+
+
 async def complete_itinerary(
     ctx: Context, itinerary: str, trip_request: str, days: int, cities: list, airports: dict
 ) -> None:
     """Add the days and the train fares that the itinerary left out."""
     ctx.state["written"] = itinerary  # as the model wrote it, to replay this trip in a test
+    if NEW_PLANNER:
+        ctx.state["candidates"] = await candidates(ctx, itinerary, trip_request, days, cities)
+        return
     itinerary, ctx.state["places"] = read_places(fix_names(itinerary))
     ctx.state["itinerary"] = itinerary
     # A heading with no table is a missing day.
@@ -1067,6 +1088,17 @@ async def reviewed(ctx: Context, itinerary: str, trip_request: str, adults: int)
 
 async def corrected(ctx: Context, review: bool) -> str:
     """The itinerary with the flights, hotels, rides and totals put right."""
+    if NEW_PLANNER:
+        try:
+            itinerary, ctx.state["places"] = planner.build(ctx.state.to_dict(), ctx.state.get("candidates") or [])
+        except Exception:  # never an error page for the visitor
+            logger.exception("The new planner failed")
+            return "> **⚠ The app could not build this plan.** Please send your request again."
+        if not ctx.state.get("candidates"):
+            itinerary = f"> **⚠ The app could not get places to visit.** Please send your request again.\n\n{itinerary}"
+        elif any(p.get("source") == "map" for p in ctx.state["candidates"]):
+            itinerary += "\n\n*Place data © OpenStreetMap contributors, Powered by Geoapify.*"
+        return itinerary
     itinerary, trip_request, home, cities, days, adults, landing_shifts, live_flight = (
         ctx.state[name]
         for name in (

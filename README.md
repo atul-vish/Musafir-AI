@@ -203,3 +203,11 @@ then the complete plan.
 ## License
 
 [MIT](LICENSE)
+
+## The new planner (being built)
+
+Set `MUSAFIR_PLANNER=new` in `.env` to try it. The AI only suggests places; code
+orders them, adds rides and meals, prices and checks the plan. With a free
+[Geoapify](https://www.geoapify.com/) key in `GEOAPIFY_API_KEY`, positions and
+opening hours come from the map and are kept in the database for 30 days.
+Without the setting, the app plans as before.

@@ -1,0 +1,524 @@
+"""The new planner: the AI only suggests places. Code orders them, adds the
+rides and meals, prices every row and writes the plan. The same input always
+gives the same plan. Turned on with MUSAFIR_PLANNER=new."""
+
+import json
+import re
+from datetime import date, datetime, timedelta
+from itertools import permutations
+from statistics import median
+
+from .checks import label_free
+from .costs import with_totals
+from .flights import clock, read_time
+from .land import MODES, leaves
+from .rides import AIRPORTS, OTHER, PER_USD, level
+from .road import leave
+from .schedule import USUAL, road_km, travel
+
+PER_DAY = 4  # sights
+AREA = 40  # km between the sights of one day
+FAR = 100  # km from the hotel. Farther does not work as an outing.
+CHEAP_FAR = 60  # the same on a tight budget, unless the request names the place
+START, END = 9 * 60, 20 * 60
+DINNER = 19 * 60
+LATE = 22 * 60  # no dinner is planned after this
+WAIT = 60  # minutes to wait for a place to open, at most
+ROOM = 30  # dollars, where no live price was found
+FARE = 0.12  # dollars per km by train or air, where no live price was found
+# Usual opening hours, where the map has none. None: any time of the day.
+KINDS = {
+    "sight": (9 * 60, 17 * 60 + 30), "museum": (10 * 60, 17 * 60), "temple": (7 * 60, 19 * 60),
+    "beach": (7 * 60, 19 * 60), "park": (7 * 60, 18 * 60), "market": (11 * 60, 21 * 60),
+    "evening": (17 * 60, 22 * 60), "activity": (9 * 60, 18 * 60),
+}
+MOST = {"temple": 10, "beach": 0, "park": 15, "market": 0, "activity": 60}  # dollars a head
+# Corrections the map and the AI are slow to learn.
+RENAMED = {
+    r"(?i)^(?:the )?dubai museum\b.*": "Al Fahidi Fort Museum",  # reopened 26 Nov 2026
+    r"(?i).*\bdubai fountains?\b.*": "Dubai Fountain",
+}
+CORRECTED = {"Al Fahidi Fort Museum": {"kind": "museum", "opens": 10 * 60, "closes": 20 * 60, "usd": 7},
+    # Evening shows every half hour. The two early ones are easy to miss.
+    "Dubai Fountain": {"kind": "evening", "opens": 18 * 60, "closes": 23 * 60, "minutes": 30, "usd": 0},
+}
+SAFARI = re.compile(r"(?i)\bdesert\b.{0,20}?\bsafari\b")
+DESERT = re.compile(r"(?i)^(?:dubai|abu dhabi|sharjah|ras al khaimah|doha|jaisalmer)\b")  # where one is sold
+SAFARI_PRICE = 45  # dollars a head, with dinner
+TOWNS = {"panaji", "panjim", "old goa", "goa"}  # too vague to visit, as is a city of the trip
+NOT_SIGHTS = re.compile(r"(?i)\b(?:airport|station|hotel|restaurant|caf[eé])\b")
+CLOSED = re.compile(r"(?i)daikanransha|palette town|venusfort|oedo onsen|robot restaurant")
+SPECIAL_DAYS = {r"anjuna flea": {2}, r"arpora.*market|market.*arpora": {5}, r"chatuchak": {5, 6}}
+
+
+def prompt(trip_request: str, days: int, cities: list, weather: str, road: dict | None = None) -> str:
+    wanted = round(max(1, days) * 3 * 1.5)
+    if road:  # nothing is seen on the days of the long drives
+        driving = {leg["day"] for leg in road["legs"]}
+        stays = [town for day, town in enumerate(road["nights"], 1) if day not in driving]
+        if stays:
+            cities, days, wanted = list(dict.fromkeys(stays)), len(stays), 4 * len(stays)
+    where = ", ".join(city.split(",")[0] for city in cities) or "the destination"
+    return f"""
+Suggest places to visit for this trip. Do not write an itinerary: the app plans
+the days, times, rides, meals and prices itself.
+
+Request: {trip_request}
+Cities: {where}
+Days: {days}
+Weather: {weather[:600]}
+
+Reply with JSON only, {wanted} places or a few less, the best first, spread over
+the cities:
+{{"places": [{{"name": "Fort Aguada", "city": "Goa", "kind": "sight",
+  "minutes": 90, "price_usd": 0, "lat": 15.4920, "lon": 73.7737}}]}}
+
+kind is one of {", ".join(KINDS)}. price_usd is the entry price for one adult, 0
+if it is free. Where a desert safari is sold, include
+one named "Desert Safari". Name only places that exist and are open. No restaurants, hotels,
+stations or airports, and no whole town or district.
+"""
+
+
+def number(value, default: float = 0) -> float:
+    try:
+        found = float(value)
+    except (TypeError, ValueError):
+        return default
+    return found if found == found and abs(found) < 1e7 else default
+
+
+def read(reply: str, cities: list) -> list:
+    """The places of the AI's reply that are complete enough to plan with."""
+    found = re.search(r"\{.*\}", reply or "", re.S)
+    try:
+        listed = json.loads(found[0])["places"]
+    except (TypeError, ValueError, KeyError):
+        return []
+    names = {city.split(",")[0].strip().lower(): city for city in cities}
+    places, seen = [], set()
+    for item in listed if isinstance(listed, list) else []:
+        if not isinstance(item, dict):
+            continue
+        name = re.sub(r"[|\n*]+", " ", str(item.get("name") or "")).split("(")[0].strip()
+        for old, new in RENAMED.items():
+            name = re.sub(old, new, name)
+        city = names.get(str(item.get("city") or "").split(",")[0].strip().lower())
+        city = city or (cities[0] if len(cities) == 1 else None)
+        at = [number(item.get("lat"), 999), number(item.get("lon"), 999)]
+        key = frozenset(re.findall(r"\w+", name.lower())) - {"the", "visit", "of"}
+        if not (name and city and key) or abs(at[0]) > 90 or abs(at[1]) > 180 or key in seen or name.lower() in TOWNS | set(names) or CLOSED.search(name) or NOT_SIGHTS.search(name):
+            continue
+        seen.add(key)
+        kind = item.get("kind") if item.get("kind") in KINDS else "sight"
+        if SAFARI.search(name):
+            if not DESERT.search(city):
+                continue
+            kind = "safari"
+        opens, closes = KINDS.get(kind, (15 * 60, 21 * 60))
+        places.append({
+            "name": name, "city": city, "kind": kind, "at": at, "opens": opens, "closes": closes, "closed": [],
+            "minutes": int(min(240, max(30, number(item.get("minutes"), 90)))),
+            "usd": min(MOST.get(kind, 40), max(0, number(item.get("price_usd")))), "source": "estimate",
+        })
+    return places
+
+
+class Trip:
+    """What is the same for every day."""
+
+    def __init__(self, state: dict):
+        self.cities = state.get("cities") or []
+        self.home = state.get("home") or ""
+        self.days = state.get("days") or 5
+        self.adults = state.get("adults") or 1
+        self.currency = state.get("currency") if state.get("currency") in PER_USD else "USD"
+        self.rate = PER_USD[self.currency]
+        self.level = level(self.cities)
+        self.flight = state.get("live_flight")
+        self.land = state.get("land")
+        self.road = state.get("road")
+        self.domestic = state.get("domestic")
+        self.shifts = state.get("landing_shifts") or [120, 120]
+        said = f"{state.get('user_message') or ''} {state.get('trip_request') or ''}"
+        self.said = said.lower()
+        self.tight = bool(re.search(r"(?i)\bcheap|\blow.?cost|\bbudget\b|\bunder\b.*\d", said))
+        self.cab = bool(re.search(r"(?i)\b(?:taxi|cab|private car|chauffeur)", said))
+        self.hotels = {}
+        for hotel in state.get("live_hotels") or []:  # the first of a city is the one chosen
+            self.hotels.setdefault(hotel["city"].split(",")[0].strip().lower(), hotel)
+
+    def money(self, usd: float) -> str:
+        return self.cost(usd * self.rate)
+
+    @staticmethod
+    def cost(amount: float) -> str:
+        return f"{round(amount):d}"
+
+    def meal(self, kind: str) -> str:
+        return self.money(USUAL[kind] * self.level * self.adults)
+
+    def hotel(self, city: str) -> dict:
+        return self.hotels.get(name(city).lower(), {})
+
+
+def name(city: str) -> str:
+    return city.split(",")[0].strip()
+
+
+class Day:
+    def __init__(self, number_: int, title: str, weekday: int | None):
+        self.number, self.title, self.weekday, self.rows = number_, title, weekday, []
+        self.lunch = self.dinner = False
+
+    def add(self, at: int, text: str, cost: str = "0") -> int:
+        """A row, never before the one above it. Returns its time."""
+        if self.rows:
+            at = max(at, self.rows[-1][0] + 5)
+        at = min(at, 24 * 60 - 5)
+        self.rows.append((at, text, cost))
+        return at
+
+    def table(self, currency: str) -> str:
+        rows = "\n".join(f"| {clock(at)} | {text} | {cost} |" for at, text, cost in self.rows)
+        return f"**Day {self.number} – {self.title}**\n\n| Time | Activity | Cost ({currency}) |\n|---|---|---|\n{rows}\n"
+
+
+def ride(trip: Trip, a: list, b: list, to: str) -> tuple[str, int, str]:
+    """The row, minutes and cost of going from a to b."""
+    km = road_km(a, b)
+    mode, minutes, usd = travel(km, trip.level, trip.adults, trip.cab)
+    cost = trip.money(usd)
+    if trip.road and km > 1 and trip.road.get("own"):
+        mode, minutes, cost = "Drive", travel(km, trip.level, trip.adults, True)[1], trip.cost(max(km, 3) * trip.road["rate"])
+    far = f" (about {km:.0f} km)" if km > 15 else ""
+    row = f"Walk {to}" if mode == "Walk" else f"{mode} {to}{far}"
+    return row, max(5, minutes), cost
+
+
+def simulate(trip: Trip, day: Day, order: tuple, start: int, base: list, end: int, back: bool) -> tuple:
+    """One way to spend a day: its rows, the places that fit and the minutes on
+    the way. base is the hotel. back: the day ends there."""
+    plan = Day(day.number, day.title, day.weekday)
+    plan.rows, plan.lunch, plan.dinner = list(day.rows), day.lunch, day.dinner
+    now, here, done, moving = start, base, [], 0
+
+    def eat(at: int, kind: str, where: str) -> int:
+        setattr(plan, kind, True)
+        return plan.add(at, f"{kind.capitalize()} {where}", trip.meal(kind)) + 60
+
+    for place in order:
+        row, minutes, cost = ride(trip, here, place["at"], f"to {place['name']}")
+        dine = not plan.dinner and bool(done) and now >= DINNER  # before going on
+        arrive = now + minutes + (60 if dine else 0)
+        begin = max(arrive, place["opens"])
+        lunch_first = not plan.lunch and begin + place["minutes"] > 14 * 60 and now >= 11 * 60
+        if lunch_first:
+            begin = max(begin, max(now, 12 * 60) + 60 + minutes)
+        if done and begin - arrive - (60 if lunch_first else 0) > WAIT:
+            continue
+        finish = begin + place["minutes"]
+        home_at = finish + (ride(trip, place["at"], base, "back to hotel")[1] if back else 0)
+        home_at += 60 if not (plan.lunch or lunch_first) and finish >= 11 * 60 + 30 else 0
+        if finish > min(place["closes"], 22 * 60) or home_at > end:
+            continue
+        if lunch_first:
+            now = eat(max(now, 12 * 60), "lunch", "at a local restaurant nearby" if done else "near the hotel")
+        if dine:
+            now = eat(now, "dinner", "at a local restaurant nearby")
+        now = plan.add(max(now, begin - minutes), row, cost) + minutes
+        visit = f"Explore {place['name']}" if place["kind"] in ("market", "beach", "park") else f"Visit {place['name']}"
+        if place["usd"]:
+            visit, price = f"{visit} (entry)", trip.money(place["usd"] * trip.adults)
+        else:
+            price = "Free"
+        now = plan.add(max(now, begin), visit, price) + place["minutes"]
+        here, moving = place["at"], moving + minutes
+        done.append(place)
+        if not plan.lunch and now >= 12 * 60:
+            now = eat(now, "lunch", "at a local restaurant nearby")
+    if back and here is not base:
+        if not plan.lunch and now >= 11 * 60 + 30:
+            now = eat(max(now, 12 * 60), "lunch", "at a local restaurant nearby")
+        row, minutes, cost = ride(trip, here, base, "back to hotel")
+        now = plan.add(now, row, cost) + minutes
+        moving += minutes
+    return plan, done, moving, now
+
+
+def fill(trip: Trip, day: Day, places: list, start: int, base: list, end: int, most: int, back: bool = True) -> tuple:
+    """Spend the hours from start on the best of the places, in the best order.
+    Returns the places used and when the traveller is free again."""
+    chosen = []
+    for _ in range(min(most, len(places))):  # the best one, then its neighbours
+        rest = [p for p in places if p not in chosen and day.weekday not in p["closed"]
+                and (not chosen or road_km(chosen[0]["at"], p["at"]) <= AREA)]
+        if not rest:
+            break
+        near = chosen[-1]["at"] if chosen else None
+        chosen.append(min(rest, key=lambda p: road_km(near, p["at"])) if near else rest[0])
+    best = max(
+        (simulate(trip, day, order, start, base, end, back) for order in permutations(chosen)),
+        key=lambda found: (len(found[1]), -found[2]),
+    )
+    plan, done, _, now = best
+    day.rows, day.lunch, day.dinner = plan.rows, plan.lunch, plan.dinner
+    return done, now
+
+
+def safari(trip: Trip, day: Day, place: dict) -> None:
+    """The afternoon and evening, fetched from the hotel and brought back."""
+    day.add(15 * 60, "Desert safari with hotel pickup (dinner included)", trip.money((place["usd"] or SAFARI_PRICE) * trip.adults))
+    day.add(21 * 60, "Back to hotel with the tour (included)", "Included")
+    day.dinner = True
+
+
+def evening(trip: Trip, day: Day, now: int, night: str | None) -> None:
+    """Lunch and dinner if still missing, and the hotel for the night."""
+    if not day.lunch and now <= 13 * 60 + 30 and (not day.rows or day.rows[0][0] <= 12 * 60):
+        now = day.add(max(now, 12 * 60), "Lunch near the hotel", trip.meal("lunch")) + 60
+        day.lunch = True
+    if night is None:
+        return
+    if not day.dinner and max(now, DINNER) <= LATE:
+        now = day.add(max(now, DINNER), "Dinner near the hotel", trip.meal("dinner")) + 60
+        day.dinner = True
+    hotel = trip.hotel(night)
+    rate = trip.cost(hotel["rate"]) if hotel else trip.money(ROOM * max(1, trip.level * 1.5))
+    day.add(max(now, 21 * 60), f"Hotel night: {hotel.get('name') or 'your hotel'}", rate)
+
+
+def centre(trip: Trip, city: str, places: list) -> list:
+    """Where the night is spent: the hotel, or where most of the city's sights are."""
+    if trip.hotel(city).get("at"):
+        return trip.hotel(city)["at"]
+    spots = [p["at"] for p in places if p["city"] == city] or [p["at"] for p in places] or [[0, 0]]
+    return [median(s[0] for s in spots), median(s[1] for s in spots)]
+
+
+def airport(trip: Trip, city: str, code: str) -> tuple[str, int, str]:
+    """How the airport is reached: the mode, minutes and cost."""
+    _, public, taxi, minutes = AIRPORTS.get(code, OTHER)
+    ways = next(iter((trip.hotel(city).get("airports") or {}).values()), {})
+    cab = trip.cab or trip.level < 1
+    usd = taxi * trip.level * -(-trip.adults // 4) if cab else public * trip.level * trip.adults
+    minutes = ways.get("taxi" if cab else "public") or minutes
+    return "Taxi" if cab else "Public transport", minutes, trip.money(usd)
+
+
+def nights(trip: Trip) -> list:
+    """The city of each day, which is where its night is."""
+    cities = trip.cities or ["the destination"]
+    if trip.road:
+        towns = {name(c).lower(): c for c in cities}
+        listed = [towns.get(town.lower(), town) for town in trip.road["nights"]]
+        return [*listed, listed[-1]]
+    count = max(1, trip.days - 1)  # no city is new on the day of leaving
+    share, extra = divmod(count, len(cities))
+    listed = [city for i, city in enumerate(cities) for _ in range(share + (i < extra))][:count]
+    return [*listed, listed[-1]][: trip.days]
+
+
+def schedule(state: dict, places: list, start: date | None) -> tuple[str, dict]:
+    """The itinerary and the position of every place in it."""
+    trip = Trip(state)
+    stay = nights(trip)
+    total = len(stay)
+    drives = {leg["day"]: leg for leg in trip.road["legs"]} if trip.road else {}
+    left, days, positions = list(places), [], {}
+    late = None  # an overnight flight's landing, in minutes of day 2
+    for number_, city in enumerate(stay, 1):
+        before = stay[number_ - 2] if number_ > 1 else None
+        first, last = number_ == 1, number_ == total
+        weekday = (start + timedelta(days=number_ - 1)).weekday() if start else None
+        moves = before and before != city and not trip.road
+        where = f"{name(before)} → {name(city)}" if moves else name(city)
+        day = Day(number_, f"{where} – {'Arrival' if first else 'Departure' if last else 'Sights'}", weekday)
+        base = centre(trip, city, places)
+        free, night, back = START, None if last else city, True
+        here = [
+            p for p in left if p["city"] == city
+            and road_km(base, p["at"]) <= (CHEAP_FAR if trip.tight and p["name"].lower() not in trip.said else FAR)
+        ]
+        remaining = max(1, sum(1 for c in stay[number_ - 1 :] if c == city))
+        # Keep enough for the later days of this city.
+        here = here[: max(1, -(-len(here) // remaining)) + PER_DAY] if here else []
+        end, sights = END, True
+
+        leaving = None  # the rows of the journey home
+        if last and not first and not trip.road:
+            if trip.land:
+                way = trip.land[1]
+                departs = leaves(trip.land)[1]
+                leaving = []
+                if way["mode"] != "car":
+                    row, minutes, cost = ride(trip, base, [base[0] + 0.03, base[1]], "to the station")
+                    leaving.append((departs - 60, row, cost))
+                leaving.append((departs, f"{MODES[way['mode']]}: {name(city)} → {trip.home}, arrives about {clock(min(departs + way['minutes'], 1439))}", trip.cost(way["fare"])))
+            elif trip.home:
+                way = (trip.flight or {}).get("back") or {}
+                departs = read_time(way.get("time", "")) or 18 * 60
+                mode, minutes, cost = airport(trip, city, way.get("from", ""))
+                out = max(0, departs - (120 if trip.domestic else 180) - minutes)
+                leaving = [
+                    (out, f"{mode} to the airport", cost),
+                    (departs, f"Flight: {name(city)} to {trip.home}", "0" if trip.flight else trip.money(0)),
+                ]
+            if leaving:
+                end, day.dinner = leaving[0][0] - 15, True  # no dinner before leaving
+
+        if number_ in drives:
+            leg = drives[number_]
+            sets_off = leave(leg)
+            day.title = f"{leg['from']} → {leg['to']} – {'Drive home' if last else 'Drive'}"
+            if not first:
+                day.add(sets_off - 45, "Breakfast at hotel", breakfast(trip, before or city))
+            hours, minutes = divmod(leg["minutes"], 60)
+            day.add(sets_off, f"Drive {leg['from']} → {leg['to']} (about {leg['km']:,} km, {hours} h {minutes} min)", trip.cost(leg["fare"]))
+            arrive = sets_off + leg["minutes"]
+            if arrive > 13 * 60:
+                day.add(12 * 60 + 30, "Lunch stop on the way", trip.meal("lunch"))
+                day.lunch = True
+                arrive += 30
+            if not last:
+                free = day.add(arrive, "Check-in at hotel") + 45
+            else:
+                free = arrive
+            sights = leg["minutes"] <= 5 * 60 and not last
+        elif first and trip.land:
+            way = trip.land[0]
+            there = leaves(trip.land)[0]
+            arrive = there + way["minutes"]
+            day.add(there, f"{MODES[way['mode']]}: {trip.home} → {name(city)}, arrives about {clock(arrive)}", trip.cost(way["fare"]))
+            if arrive > 13 * 60:
+                day.lunch = True  # on the way
+            if way["mode"] != "car":
+                row, minutes, cost = ride(trip, base, [base[0] + 0.03, base[1]], "from the station to the hotel")
+                arrive = day.add(arrive + 15, row, cost) + minutes
+            free = day.add(arrive, "Check-in at hotel") + 45
+        elif first and trip.home:
+            out = (trip.flight or {}).get("out") or {}
+            departs = read_time(out.get("time", "")) or 9 * 60
+            lands = departs + int(out.get("shift") or trip.shifts[0])
+            over = lands >= 24 * 60
+            price = trip.cost(trip.flight["price"]) if trip.flight else trip.money(2 * FARE * 2000 * trip.adults)
+            day.add(departs, f"Flight: {trip.home} to {name(city)}, lands at {clock(lands % (24 * 60))}{' next day' if over else ''} local time", price)
+            if over:
+                late, sights, night = lands - 24 * 60, False, None
+            else:
+                mode, minutes, cost = airport(trip, city, out.get("to", ""))
+                arrive = day.add(lands + 45, f"{mode} from the airport to the city", cost) + minutes
+                free = day.add(arrive, "Check-in at hotel") + 45
+                day.lunch = arrive > 14 * 60
+        elif late is not None:
+            mode, minutes, cost = airport(trip, city, ((trip.flight or {}).get("out") or {}).get("to", ""))
+            arrive = day.add(late + 45, f"{mode} from the airport to the city", cost) + minutes
+            free = day.add(arrive, "Check-in at hotel") + 45
+            late = None
+        else:
+            free = 7 * 60
+            if not leaving or leaving[0][0] >= 9 * 60:  # else there is no time for it
+                free = day.add(8 * 60, "Breakfast at hotel", breakfast(trip, before or city)) + 60
+            if moves:
+                km = road_km(centre(trip, before, places), base)
+                if km <= 900 or trip.land:
+                    minutes = round((30 + km) / 15) * 15
+                    day.add(free, f"Train {name(before)} → {name(city)}, arrives about {clock(min(free + minutes, 1439))}", trip.money(max(km, 50) * FARE / 2 * trip.level * trip.adults))
+                    if free + minutes > 13 * 60 + 30:
+                        day.add(12 * 60 + 30, "Lunch on the train", trip.meal("lunch"))
+                        day.lunch = True
+                    if free + minutes > 20 * 60 + 30:
+                        day.add(19 * 60 + 30, "Dinner on the train", trip.meal("dinner"))
+                        day.dinner = True
+                    free = day.add(free + minutes, "Check-in at hotel") + 45
+                else:
+                    mode, minutes, cost = airport(trip, before, "")
+                    departs = max(free + minutes + 180, 13 * 60)
+                    day.add(departs - 180 - minutes, f"{mode} to the airport", cost)
+                    lands = departs + int(30 + km / 12)
+                    day.add(departs, f"Flight: {name(before)} to {name(city)}, lands at {clock(min(lands, 1439))} local time", trip.money(km * FARE * trip.adults))
+                    mode, minutes, cost = airport(trip, city, "")
+                    arrive = day.add(lands + 45, f"{mode} from the airport to the city", cost) + minutes
+                    free = day.add(arrive, "Check-in at hotel") + 45
+                    day.lunch = True
+
+        tour = next((p for p in left if p["kind"] == "safari" and p["city"] == city), None)
+        here = [p for p in here if p["kind"] != "safari"]
+        tour = tour if sights and not leaving and not first and number_ not in drives and free <= 9 * 60 else None
+        if tour:
+            end = 14 * 60 + 15
+        if sights and free < end - 90:
+            share = -(-sum(1 for x in left if x["city"] == city and x["kind"] != "safari") // remaining)
+            done, free = fill(trip, day, here, free, base, end, min(PER_DAY, max(2, share)), back)
+            if free < 16 * 60 and not last and not first and not tour:
+                if not day.lunch and free <= 13 * 60 + 30:
+                    free = day.add(max(free, 12 * 60), "Lunch near the hotel", trip.meal("lunch")) + 60
+                    day.lunch = True
+                free = day.add(max(free, 10 * 60), "Free time near the hotel") + 120
+            for place in done:
+                left.remove(place)
+                positions[place["name"]] = [place["at"]]
+        if tour:
+            if not day.lunch:
+                day.add(max(12 * 60, free), "Lunch near the hotel", trip.meal("lunch"))
+                day.lunch = True
+            safari(trip, day, tour)
+            left.remove(tour)
+            free = 21 * 60
+        if leaving:
+            if not day.lunch and leaving[0][0] >= 13 * 60:
+                day.add(max(12 * 60, min(free, leaving[0][0] - 60)), "Lunch near the hotel", trip.meal("lunch"))
+                day.lunch = True
+            for row in leaving:
+                day.add(*row)
+        elif late is None or number_ > 1:
+            evening(trip, day, free, night)
+        days.append(day)
+    return "\n".join(day.table(trip.currency) for day in days), positions
+
+
+def breakfast(trip: Trip, city: str) -> str:
+    return "Included" if trip.hotel(city).get("breakfast") else trip.meal("breakfast")
+
+
+def build(state: dict, places: list) -> tuple[str, dict]:
+    """The finished plan with totals, and the positions of its places. A place
+    that the last check rejects is left out and the plan is made again."""
+    from .checker import check
+
+    start = None
+    flight = ((state.get("live_flight") or {}).get("out") or {}).get("date")
+    if flight:
+        start = datetime.strptime(flight, "%d %b %Y").date()
+    else:
+        from .live import trip_dates
+
+        start = trip_dates(state.get("start_date"), state.get("days"))[0]
+    for place in places:
+        for pattern, open_on in SPECIAL_DAYS.items():
+            if re.search(pattern, place["name"], re.I):
+                place["closed"] = sorted(set(range(7)) - open_on)
+    days = state.get("days") or 5
+    for city in state.get("cities") or []:
+        if days >= 3 and DESERT.search(city) and not any(p["city"] == city and p["kind"] == "safari" for p in places):
+            places = [*places, {
+                "name": "Desert Safari", "city": city, "kind": "safari", "at": centre(Trip(state), city, places),
+                "opens": 15 * 60, "closes": 21 * 60, "closed": [], "minutes": 6 * 60, "usd": SAFARI_PRICE, "source": "estimate",
+            }]
+    for place in places:
+        place.update(CORRECTED.get(place["name"], {}))
+    for _ in range(4):
+        text, positions = schedule(state, places, start)
+        plan = label_free(with_totals(text))
+        lines = plan.splitlines()
+        wrong = {
+            p["name"]
+            for problem in check(state | {"places": positions}, plan)
+            if problem.line is not None and problem.rule in ("R5", "R6", "R9", "R10", "R11")
+            for p in places
+            if p["name"] in lines[problem.line]
+        }
+        if not wrong:
+            break
+        places = [p for p in places if p["name"] not in wrong]
+    return plan, positions

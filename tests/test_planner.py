@@ -1,0 +1,243 @@
+"""The new planner keeps the rules for trips nobody thought of."""
+
+import asyncio
+import json
+import os
+import random
+import re
+import sys
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+os.environ.setdefault("GROQ_API_KEY", "test")
+sys.path[:0] = [str(Path(__file__).parent.parent), str(Path(__file__).parent)]
+
+from musafir import facts, planner
+from musafir.checker import check
+from test_trips import TRIPS, load
+
+# City, country, position
+CITIES = [("Goa", "IN", 15.49, 73.83), ("Pune", "IN", 18.52, 73.86), ("Jaipur", "IN", 26.91, 75.79),
+          ("Tokyo", "JP", 35.68, 139.69), ("Kyoto", "JP", 35.01, 135.77), ("Dubai", "AE", 25.20, 55.27)]
+
+
+def suggestions(random_, cities, count):
+    places = []
+    for i in range(count):
+        name, country, lat, lon = random_.choice(cities)
+        far = 0.5 if random_.random() < 0.1 else 0.08
+        places.append({
+            "name": f"Sight {'ABCDEFGHIJ'[i % 10]}{i} {name}ville", "city": name,
+            "kind": random_.choice(list(planner.KINDS)), "minutes": random_.choice([30, 60, 90, 180, 240]),
+            "price_usd": random_.choice([0, 0, 5, 20, 500]),
+            "lat": lat + random_.uniform(-far, far), "lon": lon + random_.uniform(-far, far),
+        })
+    return json.dumps({"places": places})
+
+
+def trip(seed):
+    random_ = random.Random(seed)
+    cities = [CITIES[5]] if seed % 7 == 0 else random_.sample(CITIES[:3] if seed % 2 else CITIES[3:5], random_.randint(1, 2))
+    days = random_.randint(len(cities) + 1, 9)
+    names = [f"{c[0]},{c[1]}" for c in cities]
+    adults = random_.choice([1, 2, 5])
+    currency = "INR"
+    hotels = [{"name": f"{c[0]} Inn", "city": c[0], "rate": 2000, "at": [c[2], c[3]], "breakfast": random_.random() < 0.5, "airports": {}} for c in cities]
+    state = {
+        "trip_request": "A trip", "user_message": "We want a trip", "home": "Delhi", "cities": names, "days": days,
+        "adults": adults, "currency": currency, "domestic": cities[0][1] == "IN", "live_hotels": hotels if seed % 3 else [],
+        "live_flight": None, "land": None, "road": None, "landing_shifts": [random_.choice([90, 240]), 150],
+        "start_date": "2027-03-01",
+    }
+    if seed % 3 == 1:  # real flights, at any hour
+        start = date(2027, 3, 1)
+        state["live_flight"] = {
+            "price": 20000, "currency": currency, "adults": adults, "return_from": cities[-1][0],
+            "out": {"time": f"{random_.randint(5, 23):02d}:30", "shift": random_.choice([60, 150, 600]), "from": "DEL", "to": "XXX", "date": f"{start:%d %b %Y}"},
+            "back": {"time": f"{random_.randint(8, 23):02d}:15", "shift": 150, "from": "XXX", "to": "DEL", "date": f"{start + timedelta(days=days - 1):%d %b %Y}"},
+        }
+    elif seed % 3 == 2 and seed % 2:
+        state["land"] = [{"mode": random_.choice(["train", "bus", "car"]), "minutes": random_.choice([240, 480]), "fare": 900}] * 2
+    return random_, state, cities
+
+
+@pytest.mark.parametrize("seed", range(300))
+def test_a_generated_trip_breaks_no_rule(seed):
+    random_, state, cities = trip(seed)
+    places = planner.read(suggestions(random_, cities, state["days"] * 4), state["cities"])
+    plan, positions = planner.build(state, places)
+    assert check(state | {"places": positions}, plan) == [], plan
+
+
+def test_the_same_input_gives_the_same_plan():
+    random_, state, cities = trip(4)
+    reply = suggestions(random_, cities, 20)
+    first, second = (planner.build(state, planner.read(reply, state["cities"])) for _ in range(2))
+    assert first == second
+
+
+def test_unusable_suggestions_are_left_out():
+    reply = json.dumps({"places": [
+        {"name": "Fort Aguada (old)", "city": "Goa", "lat": 15.49, "lon": 73.77},
+        {"name": "The Fort Aguada", "city": "Goa", "lat": 15.49, "lon": 73.77},
+        {"name": "Desert Safari", "city": "Goa", "lat": 15.4, "lon": 73.8},
+        {"name": "No position", "city": "Goa"}, "nonsense",
+    ]})
+    assert [p["name"] for p in planner.read(reply, ["Goa,IN"])] == ["Fort Aguada"]
+    assert planner.read("Sorry, I cannot.", ["Goa,IN"]) == []
+
+
+def test_a_place_is_not_visited_on_its_closed_day():
+    state = trip(0)[1] | {"days": 4, "start_date": "2027-03-01"}  # a Monday
+    places = planner.read(suggestions(random.Random(1), [CITIES[5]], 12), ["Dubai,AE"])
+    places[0]["closed"] = [0, 1, 2, 3, 4, 5, 6]
+    assert places[0]["name"] not in planner.build(state, places)[0]
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("Tu-Su 09:00-17:00; Mo off", {"opens": 540, "closes": 1020, "closed": [0]}),
+    ("09:30-18:00", {"opens": 570, "closes": 1080, "closed": []}),
+    ("Mo-Sa 10:00-13:00,14:00-17:00; PH off", {"opens": 600, "closes": 780, "closed": [6]}),
+    ("sunrise-sunset", None), ("", None),
+])
+def test_opening_hours_from_the_map(text, expected):
+    assert facts.read_hours(text) == expected
+
+
+def test_a_confirmed_place_takes_the_maps_position_and_hours(monkeypatch):
+    asked = []
+
+    async def look_up(client, name, city, at):
+        asked.append(name)
+        return {"at": [15.5, 73.8], "hours": {"opens": 600, "closes": 900, "closed": [0]}}
+
+    monkeypatch.setenv("GEOAPIFY_API_KEY", "test")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setattr(facts, "look_up", look_up)
+    facts.memory.clear()
+    place = {"name": "Fort", "city": "Goa,IN", "at": [1, 1], "source": "estimate"}
+    for _ in range(2):  # the second time from the store
+        found = asyncio.run(facts.confirm([place]))[0]
+    assert found["at"] == [15.5, 73.8] and found["closes"] == 900 and found["source"] == "map" and asked == ["Fort"]
+    facts.memory["place:fort|goa,in"] = ({}, datetime.now(timezone.utc) - timedelta(days=31))
+    asyncio.run(facts.confirm([place]))
+    assert asked == ["Fort", "Fort"]
+
+
+def test_a_cheap_trip_has_no_long_outing():
+    state = trip(0)[1] | {"cities": ["Goa,IN"], "days": 4, "trip_request": "cheap goa trip", "live_hotels": []}
+    near = {"name": "Fort Aguada", "city": "Goa", "lat": 15.49, "lon": 73.77}
+    far = {"name": "Cabo de Rama", "city": "Goa", "lat": 14.95, "lon": 73.92}
+    places = planner.read(json.dumps({"places": [near, near | {"name": "Candolim Beach"}, far]}), ["Goa,IN"])
+    plan = planner.build(state, places)[0]
+    assert "Fort Aguada" in plan and "Cabo de Rama" not in plan
+
+
+# These two were saved with a route that never reaches the city asked for.
+READ_WRONGLY = {"27-raipur-0d", "30-nagpur-6d"}
+
+
+@pytest.mark.parametrize("name", [n for n in TRIPS if n not in READ_WRONGLY])
+def test_a_saved_trip_planned_anew_breaks_no_rule(name):
+    state = load(name) | {"weather_results": ""}
+    cities = state["cities"]
+    if not (cities and state["places"]):
+        pytest.skip("saved before places were kept")
+    reply = json.dumps({"places": [
+        {"name": place, "city": cities[i % len(cities)].split(",")[0], "lat": at[0][0], "lon": at[0][1]}
+        for i, (place, at) in enumerate(state["places"].items())
+    ]})
+    plan, positions = planner.build(state, planner.read(reply, cities))
+    assert check(state | {"places": positions}, plan) == [], plan
+
+
+def goa(*places, **state):
+    base = trip(0)[1] | {"cities": ["Goa,IN"], "days": 3, "live_hotels": [
+        {"name": "Goa Inn", "city": "Goa", "rate": 900, "at": [15.54, 73.76], "breakfast": False, "airports": {}}]}
+    listed = [{"name": n, "city": "Goa", "lat": lat, "lon": lon, "kind": kind} for n, lat, lon, kind in places]
+    return planner.build(base | state, planner.read(json.dumps({"places": listed}), ["Goa,IN"]))[0]
+
+
+def test_no_dinner_after_a_late_arrival():
+    flight = {
+        "price": 9000, "currency": "INR", "adults": 1, "return_from": "Goa",
+        "out": {"time": "14:10", "shift": 460, "from": "IDR", "to": "GOI", "date": "01 Mar 2027"},
+        "back": {"time": "11:20", "shift": 150, "from": "GOI", "to": "IDR", "date": "03 Mar 2027"},
+    }
+    first = goa(("Fort Aguada", 15.49, 73.77, "sight"), live_flight=flight).split("**Day 2")[0]
+    assert "Dinner" not in first and "Hotel night" in first
+
+
+def test_no_long_wait_and_no_dinner_far_from_the_hotel():
+    plan = goa(
+        ("Se Cathedral", 15.50, 73.91, "sight"), ("Old Goa Heritage Walk", 15.501, 73.912, "evening"),
+    )
+    day = plan.split("**Day 2")[1].split("**Day 3")[0]
+    assert "restaurant nearby" not in day.split("Visit Se Cathedral")[1].split("Lunch")[0]
+    assert "Heritage Walk" not in day and "Dinner near the hotel" in day
+
+
+def test_the_old_dubai_museum_has_its_new_name():
+    places = planner.read(json.dumps({"places": [{"name": "Dubai Museum", "city": "Dubai", "lat": 25.26, "lon": 55.3}]}), ["Dubai,AE"])
+    assert places[0]["name"] == "Al Fahidi Fort Museum"
+
+
+@pytest.mark.parametrize("city, expected", [("Dubai,AE", True), ("Goa,IN", False)])
+def test_a_desert_city_gets_a_desert_safari(city, expected):
+    state = trip(0)[1] | {"cities": [city], "days": 5, "live_hotels": [], "trip_request": "5 days"}
+    plan, positions = planner.build(state, planner.read(suggestions(random.Random(2), [CITIES[5 if expected else 0]], 20), [city]))
+    assert (plan.count("Desert safari with hotel pickup") == 1) == expected
+    assert check(state | {"places": positions}, plan) == []
+
+
+def test_the_fact_store_is_asked_in_one_go(monkeypatch):
+    calls = []
+
+    async def database(work):
+        calls.append(work)
+
+    async def look_up(client, name, city, at):
+        return {"at": at, "hours": None}
+
+    monkeypatch.setenv("GEOAPIFY_API_KEY", "test")
+    monkeypatch.setattr(facts, "database", database)
+    monkeypatch.setattr(facts, "look_up", look_up)
+    facts.memory.clear()
+    asyncio.run(facts.confirm([{"name": f"Place {i}", "city": "Goa,IN", "at": [15, 74]} for i in range(30)]))
+    assert len(calls) == 2  # one read and one write, not one for each place
+
+
+def test_a_free_looking_train_still_has_a_price():
+    state = trip(3)[1] | {"cities": ["Goa,IN", "Pune,IN"], "days": 4, "live_hotels": [], "live_flight": None, "land": None}
+    assert "Not priced" not in planner.build(state, [])[0]
+
+
+def test_the_fountain_show_is_watched_in_the_evening():
+    listed = [{"name": "The Dubai Fountain", "city": "Dubai", "lat": 25.195, "lon": 55.275},
+              {"name": "Dubai Mall", "city": "Dubai", "lat": 25.198, "lon": 55.279, "kind": "market", "minutes": 240}]
+    state = trip(0)[1] | {"cities": ["Dubai,AE"], "days": 2, "live_hotels": []}
+    places = planner.read(json.dumps({"places": listed}), ["Dubai,AE"])
+    assert places[0]["opens"] == 18 * 60 or places[0]["name"] == "Dubai Fountain"
+    for line in planner.build(state, places)[0].split("\n"):
+        assert "Visit Dubai Fountain" not in line or line[2:4] >= "18"
+
+
+def test_a_town_is_not_a_sight():
+    listed = [{"name": n, "city": "Goa", "lat": 15.49, "lon": 73.82} for n in ("Panjim", "Goa", "Old Goa", "Fort Aguada")]
+    assert [p["name"] for p in planner.read(json.dumps({"places": listed}), ["Goa,IN"])] == ["Fort Aguada"]
+
+
+def test_few_places_are_shared_out_and_an_early_end_is_free_time():
+    places = [(f"Sight {c}", 15.50 + i / 200, 73.80, "sight") for i, c in enumerate("ABCDEF")]
+    plan = goa(*places, days=5)
+    days = re.split(r"\*\*Day \d+ –", plan)[2:5]
+    assert [day.count("Visit Sight") for day in days] == [2, 2, 2]
+    assert all("Free time near the hotel" in day for day in days)
+
+
+def test_places_are_asked_for_where_there_is_time_to_see_them():
+    road = {"nights": ["Pune", "Goa", "Goa", "Goa", "Pune"], "legs": [{"day": 1}, {"day": 2}, {"day": 5}, {"day": 6}]}
+    text = planner.prompt("road trip", 6, ["Pune,IN", "Goa,IN"], "", road)
+    assert "Cities: Goa\n" in text and "8 places" in text
