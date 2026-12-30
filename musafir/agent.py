@@ -1221,6 +1221,9 @@ def day_headings(itinerary: str) -> str:
 
 
 def summary_prompt(trip_request: str, itinerary: str, weather_results: str) -> str:
+    later = re.search(r"Your trip starts on (\d+ \w+ \d+)", weather_results)
+    if later:  # today's forecast says nothing about those dates
+        weather_results = f"No forecast yet. The trip starts on {later[1]}, so go by the usual season then."
     return f"""
 Based on the details below, write exactly two short sections and nothing
 else:

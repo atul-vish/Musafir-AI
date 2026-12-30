@@ -42,6 +42,8 @@ CORRECTED = {"Al Fahidi Fort Museum": {"kind": "museum", "opens": 10 * 60, "clos
     # Evening shows every half hour. The two early ones are easy to miss.
     "Dubai Fountain": {"kind": "evening", "opens": 18 * 60, "closes": 23 * 60, "minutes": 30, "usd": 0},
 }
+# Countries whose trains between cities run at about 200 km/h.
+FAST_RAIL = re.compile(r",(?:JP|CN|FR|ES|IT|KR|DE)$")
 SAFARI = re.compile(r"(?i)\bdesert\b.{0,20}?\bsafari\b")
 DESERT = re.compile(r"(?i)^(?:dubai|abu dhabi|sharjah|ras al khaimah|doha|jaisalmer)\b")  # where one is sold
 SAFARI_PRICE = 45  # dollars a head, with dinner
@@ -306,6 +308,33 @@ def airport(trip: Trip, city: str, code: str) -> tuple[str, int, str]:
     return "Taxi" if cab else "Public transport", minutes, trip.money(usd)
 
 
+def overnight(trip: Trip) -> bool:
+    """The flight out lands the next day, so the first night is spent in the air."""
+    if trip.road or trip.land or not trip.home:
+        return False
+    out = (trip.flight or {}).get("out") or {}
+    departs = read_time(out.get("time", "")) or 9 * 60
+    return departs + int(out.get("shift") or trip.shifts[0]) >= 24 * 60
+
+
+def day_trips(state: dict, places: list, stay_in: set) -> tuple[dict, list]:
+    """A town that would get a single night, next door to where the traveller
+    already sleeps, is visited from there instead."""
+    trip = Trip(state)
+    cities = list(trip.cities)
+    while not trip.road:
+        stay = nights(Trip(state | {"cities": cities}))
+        spot = {city: centre(trip, city, places) for city in cities}
+        for before, city in zip(cities, cities[1:-1]):  # arrival and departure cities stay
+            if name(city) not in stay_in and stay[:-1].count(city) == 1 and road_km(spot[before], spot[city]) <= CHEAP_FAR:
+                places = [p | {"city": before, "trip": name(city)} if p["city"] == city else p for p in places]
+                cities.remove(city)
+                break
+        else:
+            break
+    return state | {"cities": cities}, places
+
+
 def nights(trip: Trip) -> list:
     """The city of each day, which is where its night is."""
     cities = trip.cities or ["the destination"]
@@ -313,10 +342,18 @@ def nights(trip: Trip) -> list:
         towns = {name(c).lower(): c for c in cities}
         listed = [towns.get(town.lower(), town) for town in trip.road["nights"]]
         return [*listed, listed[-1]]
-    count = max(1, trip.days - 1)  # no city is new on the day of leaving
+    air = 1 if overnight(trip) and trip.days - 2 >= len(cities) else 0  # never at the cost of a city
+    count = max(1, trip.days - 1 - air)  # no city is new on the day of leaving
     share, extra = divmod(count, len(cities))
     listed = [city for i, city in enumerate(cities) for _ in range(share + (i < extra))][:count]
+    listed = [*[cities[0]] * air, *listed]
     return [*listed, listed[-1]][: trip.days]
+
+
+def settle(day: Day, arrive: int) -> int:
+    """At the hotel. Returns when the traveller is free to go out."""
+    early = arrive < 13 * 60
+    return day.add(arrive, "Leave your bags at the hotel (check-in is usually from 15:00)" if early else "Check-in at hotel") + 45
 
 
 def schedule(state: dict, places: list, start: date | None) -> tuple[str, dict]:
@@ -341,6 +378,8 @@ def schedule(state: dict, places: list, start: date | None) -> tuple[str, dict]:
             and road_km(base, p["at"]) <= (CHEAP_FAR if trip.tight and p["name"].lower() not in trip.said else FAR)
         ]
         remaining = max(1, sum(1 for c in stay[number_ - 1 :] if c == city))
+        if remaining == 1:  # the day trip goes on the last day here
+            here.sort(key=lambda p: not p.get("trip"))
         # Keep enough for the later days of this city.
         here = here[: max(1, -(-len(here) // remaining)) + PER_DAY] if here else []
         end, sights = END, True
@@ -381,7 +420,7 @@ def schedule(state: dict, places: list, start: date | None) -> tuple[str, dict]:
                 day.lunch = True
                 arrive += 30
             if not last:
-                free = day.add(arrive, "Check-in at hotel") + 45
+                free = settle(day, arrive)
             else:
                 free = arrive
             sights = leg["minutes"] <= 5 * 60 and not last
@@ -395,7 +434,7 @@ def schedule(state: dict, places: list, start: date | None) -> tuple[str, dict]:
             if way["mode"] != "car":
                 row, minutes, cost = ride(trip, base, [base[0] + 0.03, base[1]], "from the station to the hotel")
                 arrive = day.add(arrive + 15, row, cost) + minutes
-            free = day.add(arrive, "Check-in at hotel") + 45
+            free = settle(day, arrive)
         elif first and trip.home:
             out = (trip.flight or {}).get("out") or {}
             departs = read_time(out.get("time", "")) or 9 * 60
@@ -408,12 +447,12 @@ def schedule(state: dict, places: list, start: date | None) -> tuple[str, dict]:
             else:
                 mode, minutes, cost = airport(trip, city, out.get("to", ""))
                 arrive = day.add(lands + 45, f"{mode} from the airport to the city", cost) + minutes
-                free = day.add(arrive, "Check-in at hotel") + 45
+                free = settle(day, arrive)
                 day.lunch = arrive > 14 * 60
         elif late is not None:
             mode, minutes, cost = airport(trip, city, ((trip.flight or {}).get("out") or {}).get("to", ""))
             arrive = day.add(late + 45, f"{mode} from the airport to the city", cost) + minutes
-            free = day.add(arrive, "Check-in at hotel") + 45
+            free = settle(day, arrive)
             late = None
         else:
             free = 7 * 60
@@ -422,15 +461,17 @@ def schedule(state: dict, places: list, start: date | None) -> tuple[str, dict]:
             if moves:
                 km = road_km(centre(trip, before, places), base)
                 if km <= 900 or trip.land:
-                    minutes = round((30 + km) / 15) * 15
-                    day.add(free, f"Train {name(before)} → {name(city)}, arrives about {clock(min(free + minutes, 1439))}", trip.money(max(km, 50) * FARE / 2 * trip.level * trip.adults))
+                    fast = FAST_RAIL.search(city) and km > 100
+                    minutes = round((30 + (km * 0.3 if fast else km)) / 15) * 15
+                    fare = km * 0.17 if fast else max(km, 50) * FARE / 2 * trip.level
+                    day.add(free, f"Train {name(before)} → {name(city)}, arrives about {clock(min(free + minutes, 1439))}", trip.money(fare * trip.adults))
                     if free + minutes > 13 * 60 + 30:
                         day.add(12 * 60 + 30, "Lunch on the train", trip.meal("lunch"))
                         day.lunch = True
                     if free + minutes > 20 * 60 + 30:
                         day.add(19 * 60 + 30, "Dinner on the train", trip.meal("dinner"))
                         day.dinner = True
-                    free = day.add(free + minutes, "Check-in at hotel") + 45
+                    free = settle(day, free + minutes)
                 else:
                     mode, minutes, cost = airport(trip, before, "")
                     departs = max(free + minutes + 180, 13 * 60)
@@ -439,7 +480,7 @@ def schedule(state: dict, places: list, start: date | None) -> tuple[str, dict]:
                     day.add(departs, f"Flight: {name(before)} to {name(city)}, lands at {clock(min(lands, 1439))} local time", trip.money(km * FARE * trip.adults))
                     mode, minutes, cost = airport(trip, city, "")
                     arrive = day.add(lands + 45, f"{mode} from the airport to the city", cost) + minutes
-                    free = day.add(arrive, "Check-in at hotel") + 45
+                    free = settle(day, arrive)
                     day.lunch = True
 
         tour = next((p for p in left if p["kind"] == "safari" and p["city"] == city), None)
@@ -455,6 +496,9 @@ def schedule(state: dict, places: list, start: date | None) -> tuple[str, dict]:
                     free = day.add(max(free, 12 * 60), "Lunch near the hotel", trip.meal("lunch")) + 60
                     day.lunch = True
                 free = day.add(max(free, 10 * 60), "Free time near the hotel") + 120
+            towns = dict.fromkeys(p["trip"] for p in done if p.get("trip"))
+            if towns:
+                day.title += f", day trip to {', '.join(towns)}"
             for place in done:
                 left.remove(place)
                 positions[place["name"]] = [place["at"]]
@@ -507,8 +551,10 @@ def build(state: dict, places: list) -> tuple[str, dict]:
             }]
     for place in places:
         place.update(CORRECTED.get(place["name"], {}))
-    for _ in range(4):
-        text, positions = schedule(state, places, start)
+    stay_in = set()  # towns that no day trip could reach
+    for _ in range(6):
+        shown, moved = day_trips(state, places, stay_in)
+        text, positions = schedule(shown, moved, start)
         plan = label_free(with_totals(text))
         lines = plan.splitlines()
         wrong = {
@@ -518,7 +564,9 @@ def build(state: dict, places: list) -> tuple[str, dict]:
             for p in places
             if p["name"] in lines[problem.line]
         }
-        if not wrong:
+        missed = {p["trip"] for p in moved if p.get("trip") and f"day trip to {p['trip']}" not in plan}
+        stay_in |= missed
+        if not wrong and not missed:
             break
         places = [p for p in places if p["name"] not in wrong]
     return plan, positions

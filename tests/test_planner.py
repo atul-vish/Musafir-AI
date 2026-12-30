@@ -222,3 +222,51 @@ def test_places_are_asked_for_where_there_is_time_to_see_them():
     road = {"nights": ["Pune", "Goa", "Goa", "Goa", "Pune"], "legs": [{"day": 1}, {"day": 2}, {"day": 5}, {"day": 6}]}
     text = planner.prompt("road trip", 6, ["Pune,IN", "Goa,IN"], "", road)
     assert "Cities: Goa\n" in text and "8 places" in text
+
+
+def japan() -> str:
+    def place(n, c, la, lo):
+        return {"name": n, "city": c, "lat": la, "lon": lo}
+
+    cities = ["Tokyo,JP", "Kyoto,JP", "Nara,JP", "Osaka,JP"]
+    listed = [
+        place("Senso-ji", "Tokyo", 35.71, 139.80), place("Meiji Shrine", "Tokyo", 35.68, 139.70),
+        place("Skytree", "Tokyo", 35.71, 139.81), place("Ueno Park", "Tokyo", 35.72, 139.77),
+        place("Kiyomizu-dera", "Kyoto", 34.99, 135.79), place("Fushimi Inari", "Kyoto", 34.97, 135.77),
+        place("Kinkaku-ji", "Kyoto", 35.04, 135.73), place("Todai-ji", "Nara", 34.69, 135.84),
+        place("Osaka Castle", "Osaka", 34.69, 135.53), place("Dotonbori", "Osaka", 34.67, 135.50),
+    ]
+    state = {
+        "cities": cities, "days": 7, "adults": 1, "home": "Delhi", "currency": "INR",
+        "trip_request": "7 days in Japan", "landing_shifts": [855], "live_hotels": [],
+        "live_flight": {"price": 75000, "out": {"date": "29 Jan 2027", "time": "16:05", "shift": 855, "to": "NRT"},
+                        "back": {"time": "10:30", "from": "KIX"}},
+    }
+    plan = planner.build(state, planner.read(json.dumps({"places": listed}), cities))[0]
+    assert check(state, plan) == []
+    return plan
+
+
+def test_an_early_arrival_leaves_bags_instead_of_checking_in():
+    day = re.split(r"\*\*Day \d+ –", japan())[2]
+    assert "Leave your bags at the hotel" in day and "Check-in at hotel" not in day
+
+
+def test_a_one_night_town_next_door_is_a_day_trip():
+    plan = japan()
+    assert "→ Nara" not in plan and "Visit Todai-ji" in plan
+    assert plan.count("– Tokyo – Sights") == 2  # the night in the air is not a night in Tokyo
+
+
+def test_fast_trains_are_timed_and_priced_as_fast_trains():
+    row = next(line for line in japan().split("\n") if "Train Tokyo → Kyoto" in line)
+    arrives = row.split("arrives about ")[1][:5]
+    assert arrives <= "13:00" and int(row.split("|")[3]) > 5000
+
+
+def test_the_summary_is_not_given_the_weather_of_other_dates():
+    from musafir.agent import summary_prompt
+
+    weather = "Current: 30°C warm\n\n*This is the forecast for the coming days. Your trip starts on 29 Jan 2027, so check again a few days before.*"
+    text = summary_prompt("Japan", "", weather)
+    assert "30°C" not in text and "29 Jan 2027" in text
