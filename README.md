@@ -87,7 +87,7 @@ pip install -r requirements.txt
 
 **3. Add your keys**
 
-Copy `.env.example` to `.env` and fill it in.
+Create a file named `.env` in the project folder, with one `KEY=value` line for each of these:
 
 | Variable | Needed for |
 |---|---|
