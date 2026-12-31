@@ -152,6 +152,11 @@ def typed_after(message: str, first: str) -> str:
     return message
 
 
+def goes_to(change: str, city: str) -> bool:
+    """Whether the change names the city itself, not a place such as Osaka Castle."""
+    return bool(re.search(rf"(?i)\b{re.escape(city)}\b(?=\s*(?:$|[.,;!?]|and\b|too\b|as well\b|instead\b))", change))
+
+
 def is_edit(message: str) -> bool:
     return bool(EDIT.search(message) and not WIDER.search(message))
 

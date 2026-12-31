@@ -2639,3 +2639,13 @@ def test_a_change_typed_after_the_first_request_is_still_a_change(replies, monke
     state = plan(first, f'{first} "swap Burj Khalifa for Dubai Frame"')
     assert "Dubai Frame" in state["itinerary"] and "Burj Khalifa" not in state["itinerary"] and "Dubai Mall" in state["itinerary"]
     assert "Change asked for: swap Burj Khalifa for Dubai Frame\n" in "\n".join(replies["prompts"])
+
+
+def test_a_long_trip_to_a_country_is_not_kept_to_one_city():
+    from musafir.agent import only_one_city as one
+
+    japan = {"days": 7, "cities": ["Delhi,IN", "Tokyo,JP"], "from_city": "Delhi,IN"}
+    assert one(japan, "Plan a 7 days Japan trip from Delhi")
+    assert not one(japan, "Plan a 7 days Tokyo trip from Delhi")  # the user named it
+    assert not one(japan | {"days": 4}, "Plan a 4 days Japan trip from Delhi")
+    assert not one(japan | {"cities": ["Tokyo,JP", "Kyoto,JP"]}, "Plan a 7 days Japan trip from Delhi")

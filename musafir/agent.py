@@ -209,8 +209,8 @@ Today is {date.today()}. Reply with ONLY this JSON object:
            e.g. Tokyo,JP, or an empty string if there is no destination>",
   "days": <the total number of days of the trip, or 0 if not said>,
   "cities": ["<every city to stay overnight in, in the order of the trip, each
-              as City,CountryCode. Use one city for a short trip to a country
-              unless the user names more>"],
+              as City,CountryCode. For a country with no city named, use one
+              city up to 4 days and two to four cities for longer>"],
   "from_city": "<the departure city as City,CountryCode, or an empty string if
                 none is given>",
   "from_zone": "<IANA time zone of from_city, e.g. America/New_York>",
@@ -359,6 +359,16 @@ trip_retry = llm_agent(
 )
 
 
+def only_one_city(trip: dict, message: str) -> bool:
+    """Six days or more in one city that the user did not name, as when "Japan"
+    is read as Tokyo alone."""
+    cities = trip.get("cities") if isinstance(trip.get("cities"), list) else []
+    home = name_of(trip.get("from_city")).lower()
+    stops = [c for c in cities if isinstance(c, str) and name_of(c).lower() != home]
+    days = trip.get("days")
+    return len(stops) == 1 and isinstance(days, int) and days >= 6 and name_of(stops[0]).lower() not in message.lower()
+
+
 async def read_trip(ctx: Context, node_input: str, user_message: str) -> str:
     """Save the trip. An unusable reply is asked for again from the main model;
     after that, plan from the raw message and say so."""
@@ -378,7 +388,7 @@ async def read_trip(ctx: Context, node_input: str, user_message: str) -> str:
         kept = ctx.state.get("candidates") or []
         towns = found[0].get("cities") if found else None
         known = {name_of(c).lower() for c in before[0].get("cities") or []}
-        if any(name_of(c).lower() not in known and name_of(c).lower() in change.lower() for c in towns or []):
+        if any(name_of(c).lower() not in known and planner.goes_to(change, name_of(c)) for c in towns or []):
             kept = []  # a new city to go to
     if kept:  # only the places change, so the trip is the one already read
         found = tuple(before[:3])
@@ -387,6 +397,16 @@ async def read_trip(ctx: Context, node_input: str, user_message: str) -> str:
     ctx.state["no_safari"] = bool(kept) and (
         ctx.state.get("no_safari", False) or bool(re.search(r"(?i)\b(?:remove|skip|drop|take out)\b.*\bsafari", user_message))
     )
+    if not kept and found and only_one_city(found[0], user_message):
+        note = (
+            "\nIf the message names a country or region and no city in it, list the two to four cities "
+            "that a trip of this length usually visits. If it means one city or a small area, keep one."
+        )
+        try:
+            again = parse_trip(await ctx.run_node(trip_retry, node_input=trip_prompt(ctx, user_message) + note))
+            found = again or found
+        except Exception as error:
+            logger.warning("No second reading: %s", type(error).__name__)
     trip, request, city = found or ({}, "", "")
     said = f"{previous_trip(ctx.state, user_message)} {user_message}"
     if said.isascii() and not kept:  # the words below are English
@@ -1136,7 +1156,7 @@ async def corrected(ctx: Context, review: bool) -> str:
                 if (p.get("asked") or p["name"] not in old) and p["name"] not in itinerary
             ]
             if left_out:
-                itinerary = f"> **⚠ {', '.join(left_out)} did not fit into the days,** so it is not in the plan.\n\n{itinerary}"
+                itinerary = f"> **⚠ {', '.join(left_out)} did not fit into the days,** or is too far from the cities in this plan, so it is not in it.\n\n{itinerary}"
         if not ctx.state.get("candidates"):
             itinerary = f"> **⚠ The app could not get places to visit.** Please send your request again.\n\n{itinerary}"
         elif any(p.get("source") == "map" for p in ctx.state["candidates"]):

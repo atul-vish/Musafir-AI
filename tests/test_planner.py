@@ -15,7 +15,7 @@ os.environ.setdefault("GROQ_API_KEY", "test")
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from musafir import facts, planner
-from musafir.checker import check
+from musafir.checker import check, check_summary
 
 # City, country, position
 CITIES = [("Goa", "IN", 15.49, 73.83), ("Pune", "IN", 18.52, 73.86), ("Jaipur", "IN", 26.91, 75.79),
@@ -559,3 +559,20 @@ def test_a_swap_for_a_place_already_listed_works_when_the_ai_only_removes():
     places = planner.read(json.dumps({"places": listed}), cities)
     changed = planner.edit(places, '{"remove": ["Osaka Castle"]}', cities, "swap Osaka Castle for Umeda Sky Building")
     assert [(p["name"], p.get("asked")) for p in changed] == [("Umeda Sky Building – Observatory", True)]
+
+
+@pytest.mark.parametrize("change, city, new", [
+    ("swap Osaka Castle for Umeda Sky Building", "Osaka", False),
+    ("add Kyoto Tower", "Kyoto", False),
+    ("add Nara", "Nara", True),
+    ("add Nara and Todai-ji", "Nara", True),
+    ("swap Nijo Castle for Nara.", "Nara", True),
+    ("add Todai-ji in Nara too", "Nara", True),
+])
+def test_a_city_inside_a_place_name_is_not_a_new_city_to_go_to(change, city, new):
+    assert planner.goes_to(change, city) is new
+
+
+def test_the_summary_does_not_narrate_a_swap():
+    summary = "Three days in Tokyo. A visit to the Sky Building replaces the old stop."
+    assert check_summary(summary, "**Day 1 – Tokyo**") == "Three days in Tokyo."
