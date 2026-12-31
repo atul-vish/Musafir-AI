@@ -43,6 +43,8 @@ CORRECTED = {"Al Fahidi Fort Museum": {"kind": "museum", "opens": 10 * 60, "clos
     # Evening shows every half hour. The two early ones are easy to miss.
     "Dubai Fountain": {"kind": "evening", "opens": 18 * 60, "closes": 23 * 60, "minutes": 30, "usd": 0},
 }
+# Train fares the AI puts far too low, in dollars.
+FARES = {frozenset(("tokyo", "kyoto")): 90, frozenset(("tokyo", "osaka")): 95}
 # Countries whose trains between cities run at about 200 km/h.
 FAST_RAIL = re.compile(r",(?:JP|CN|FR|ES|IT|KR|DE)$")
 # How the AI may say that people travel between two cities: the word in the plan
@@ -63,6 +65,7 @@ SPECIAL_DAYS = {r"anjuna flea": {2}, r"arpora.*market|market.*arpora": {5}, r"ch
 HOURS = {
     r"team.?lab planets": {"usd": 25},  # JPY 3,600-3,800 in early 2027; the AI has said free
     r"tokyo national museum": {"closed": [0]},
+    r"kyoto railway museum": {"closed": [2]},
     r"tsukiji.*market": {"closes": 14 * 60, "closed": [6]},
     r"meiji (?:jingu|shrine)": {"closes": 16 * 60 + 20},  # January; a little later from February
     r"shinjuku gyoen": {"opens": 9 * 60, "closes": 16 * 60 + 30, "closed": [0]},
@@ -165,7 +168,7 @@ Change asked for: {message}
 
 Reply with JSON only, naming only what the change asks for:
 {{"remove": ["<a name from the places now>"],
-  "add": [{{"name": "teamLab Planets", "city": "<one of the cities>", "kind": "sight",
+  "add": [{{"name": "<the place asked for>", "city": "<one of the cities>", "kind": "sight",
     "minutes": 90, "price_usd": 0, "lat": 35.6491, "lon": 139.7898,
     "opens": "09:00", "closes": "21:00", "closed": []}}]}}
 
@@ -177,17 +180,24 @@ def words_of(name: str) -> set:
     return set(re.findall(r"\w+", name.lower())) - {"the", "visit", "of"}
 
 
-def edit(places: list, reply: str, cities: list) -> list | None:
+def edit(places: list, reply: str, cities: list, message: str = "") -> list | None:
     """The places with the change made, each new one where the one it replaces
-    was. None if the reply changes nothing."""
+    was. None if the reply changes nothing, or brings in a place other than the one named."""
     try:
         change = json.loads(re.search(r"\{.*\}", reply or "", re.S)[0])
         unwanted = [words_of(str(n)) for n in change.get("remove") or []]
         added = read(json.dumps({"places": change.get("add") or []}), cities)
     except (TypeError, ValueError, AttributeError):
         return None
-    # What was asked for is planned before the rest, also when it was already listed.
+    named = re.search(r"(?i)\b(?:swap|replace)\b.+?\b(?:for|with)\s+(?!(?:an?|some|another|something)\b)(.+)", message)
     wanted = [words_of(p["name"]) for p in added]
+    if named and not any(words & words_of(named[1]) for words in wanted):
+        target = words_of(named[1])  # the AI may leave out a place it sees listed
+        listed = [words for p in places if (words := words_of(p["name"])) <= target or target <= words]
+        if not listed:
+            return None
+        wanted += listed
+    # What was asked for is planned before the rest, also when it was already listed.
     places = [p | {"asked": True} if words_of(p["name"]) in wanted else p for p in places]
     asked = any(words_of(p["name"]) in wanted for p in places)
     added = [p | {"asked": True} for p in added if all(words_of(p["name"]) != words_of(old["name"]) for old in places)]
@@ -302,6 +312,8 @@ class Trip:
                 continue
             if max(20, km / 1.3 / BETWEEN[by][1] * 60) <= minutes <= 10 * 60:
                 usd = min(max(ride["usd"], 1), 20 + km * 0.6)
+                if by == "train":
+                    usd = max(usd, FARES.get(frozenset(ends), 0))
                 return by, round(minutes / 5) * 5, usd * (-(-self.adults // 4) if by == "car" else self.adults)
         fast = FAST_RAIL.search(b) and km > 100
         if km > (900 if fast else SLOW_TRAIN) and not self.land:

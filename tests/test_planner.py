@@ -290,6 +290,7 @@ def test_the_hours_and_closed_days_the_ai_states_are_kept():
 
 @pytest.mark.parametrize("name, fields", [
     ("Tsukiji Outer Market", {"closes": 14 * 60, "closed": [6]}),
+    ("Kyoto Railway Museum", {"closed": [2]}),
     ("teamLab Planets", {"usd": 25}),
     ("Meiji Jingu Shrine", {"closes": 16 * 60 + 20}),
     ("Shinjuku Gyoen National Garden", {"closes": 16 * 60 + 30, "closed": [0]}),
@@ -530,3 +531,31 @@ def test_the_plan_says_when_an_asked_place_does_not_fit():
     ctx = SimpleNamespace(state=State(state))
     with patch.object(agent, "NEW_PLANNER", True), patch.object(agent.planner, "build", lambda *_: ("**Day 1**", {})):
         assert "Sky Building did not fit" in asyncio.run(agent.corrected(ctx, False))
+
+
+def test_the_edit_prompt_names_no_real_place():
+    assert "teamLab" not in planner.edit_prompt("swap A for B", [], ["Tokyo,JP"])
+
+
+def test_a_swap_that_brings_in_another_place_is_not_made():
+    cities = ["Tokyo,JP", "Osaka,JP"]
+    listed = [{"name": "Osaka Castle", "city": "Osaka", "lat": 34.68, "lon": 135.52}]
+    places = planner.read(json.dumps({"places": listed}), cities)
+    wrong = json.dumps({"remove": ["Osaka Castle"], "add": [{"name": "teamLab Planets", "city": "Tokyo", "lat": 35.65, "lon": 139.79}]})
+    assert planner.edit(places, wrong, cities, "swap Osaka Castle for Umeda Sky Building") is None
+    assert planner.edit(places, wrong, cities, "swap Osaka Castle for a digital art museum")
+    assert planner.edit(places, wrong, cities, "swap Osaka Castle with teamlab")
+
+
+def test_the_bullet_train_is_not_priced_below_its_fare():
+    state = {"cities": ["Tokyo,JP", "Kyoto,JP"], "adults": 2, "rides": planner.read_rides(
+        json.dumps({"rides": [{"from": "Tokyo", "to": "Kyoto", "by": "train", "minutes": 150, "usd": 40}]}))}
+    assert planner.Trip(state).between("Tokyo,JP", "Kyoto,JP", 450) == ("train", 150, 180)
+
+
+def test_a_swap_for_a_place_already_listed_works_when_the_ai_only_removes():
+    cities = ["Osaka,JP"]
+    listed = [{"name": n, "city": "Osaka", "lat": 34.7, "lon": 135.5} for n in ("Osaka Castle", "Umeda Sky Building – Observatory")]
+    places = planner.read(json.dumps({"places": listed}), cities)
+    changed = planner.edit(places, '{"remove": ["Osaka Castle"]}', cities, "swap Osaka Castle for Umeda Sky Building")
+    assert [(p["name"], p.get("asked")) for p in changed] == [("Umeda Sky Building – Observatory", True)]

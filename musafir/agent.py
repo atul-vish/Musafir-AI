@@ -998,7 +998,7 @@ async def candidates(ctx: Context, reply: str, trip_request: str, days: int, cit
     """The suggested places, confirmed on the map. Asked for once more if the reply is unusable."""
     ctx.state["not_changed"] = False
     if kept := ctx.state.get("kept_places"):
-        places = planner.edit(kept, reply, cities)
+        places = planner.edit(kept, reply, cities, ctx.state.get("change") or "")
         ctx.state["not_changed"] = places is None
         return await facts.confirm(places or kept)
     places = planner.read(reply, cities)
