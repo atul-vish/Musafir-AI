@@ -689,3 +689,46 @@ def test_a_long_flight_between_two_stops_spends_the_night_in_the_air():
     assert "Flight: Paris to Singapore, lands at 09:00 next day local time" in plan
     day = next(d for d in plan.split("**Day ") if "Paris → Singapore" in d)
     assert "Hotel night" not in day and "Dinner" not in day
+
+
+THAI = {"cities": ["Bangkok,TH", "Ayutthaya,TH", "Chiang Mai,TH"], "airports": {"bangkok": "BKK,DMK", "ayutthaya": "BKK", "chiang mai": "CNX"}}
+
+
+def test_nobody_flies_between_towns_of_one_airport():
+    fly = lambda a, b: {"ends": [a, b], "by": "flight", "minutes": 60, "usd": 60}
+    way = planner.Trip(THAI | {"rides": [fly("bangkok", "ayutthaya"), fly("ayutthaya", "chiang mai")]})
+    assert way.between("Bangkok,TH", "Ayutthaya,TH", 90)[0] != "flight"
+    assert way.between("Ayutthaya,TH", "Chiang Mai,TH", 640)[0] == "flight"
+
+
+def test_a_flight_from_a_town_without_an_airport_names_the_airport_and_the_long_ride():
+    rides = [{"ends": ["ayutthaya", "chiang mai"], "by": "flight", "minutes": 75, "usd": 60}]
+    hotel = {"city": "Ayutthaya,TH", "name": "Inn", "rate": 900, "airports": {"Suvarnabhumi": {"taxi": 89}}}
+    state = THAI | {"rides": rides, "days": 7, "home": "Delhi", "currency": "INR", "live_hotels": [hotel], "landing_shifts": [330, 200]}
+    places = planner.read(json.dumps({"places": [
+        {"name": n, "city": c, "lat": lat, "lon": lon} for n, c, lat, lon in
+        [("Grand Palace", "Bangkok", 13.75, 100.49), ("Wat Mahathat", "Ayutthaya", 14.357, 100.567), ("Wat Chedi Luang", "Chiang Mai", 18.787, 98.987)]
+    ]}), THAI["cities"])
+    text = planner.build(state, places)[0]
+    assert "Flight: Ayutthaya to Chiang Mai, from BKK to CNX, lands at" in text
+    trip_ = planner.Trip(state)
+    assert planner.airport(trip_, "Ayutthaya,TH", "")[1] == 89 and planner.airport(trip_, "Bangkok,TH", "")[1] == 45
+
+
+def test_a_place_inside_another_is_one_visit():
+    def names(*items):
+        return [p["name"] for p in planner.read(json.dumps({"places": [
+            {"name": n, "city": "X", "lat": 1, "lon": 1, "inside": inside} for n, inside in items
+        ]}), ["X,YY"])]
+
+    assert names(("Grand Palace", ""), ("Wat Phra Kaew", "")) == ["Grand Palace"]
+    assert names(("Wat Phra Kaew", "Grand Palace")) == ["Wat Phra Kaew"]  # the only one listed
+    assert names(("Topkapi Palace", ""), ("Harem", "Topkapi Palace"), ("Hagia Sophia", "")) == ["Topkapi Palace", "Hagia Sophia"]
+    assert names(("Fort", "Fort"), ("Gate", None)) == ["Fort", "Gate"]
+
+
+def test_the_summary_still_names_the_first_city():
+    plan_ = "### Day 1 – Bangkok – Arrival\n\n### Day 2 – Bangkok → Chiang Mai – Sights\n"
+    text = "**Trip Summary**\nStart with the museums of Bangkok. The journey goes on to Chiang Mai.\n\n**Final Recommendations**\n- Pack light."
+    said = check_summary(text, plan_)
+    assert "A trip to Bangkok and Chiang Mai. The journey goes on to Chiang Mai." in said and said.endswith("- Pack light.")

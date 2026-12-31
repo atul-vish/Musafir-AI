@@ -2708,3 +2708,47 @@ def test_place_and_city_swaps_on_a_trip_through_thailand(replies, monkeypatch):
     assert "Flight: Bangkok to Chiang Mai" in text and "Flight: Chiang Mai to Phuket" in text
     assert "Karon Viewpoint" not in text and 0 < text.find("Wat Chedi Luang") < text.find("Promthep Cape")
     assert "could not make" not in text and "did not fit" not in text and "Not final" not in text
+
+
+THAI = {"bangkok": "BKK,DMK", "chiang mai": "CNX", "ayutthaya": "BKK"}
+
+
+@pytest.mark.parametrize("cities, airports, message, order", [
+    ("Bangkok,TH Chiang_Mai,TH Ayutthaya,TH", THAI, "7 days Thailand", "Bangkok,TH Ayutthaya,TH Chiang_Mai,TH"),
+    ("Bangkok,TH Chiang_Mai,TH Ayutthaya,TH", THAI, "Bangkok, Chiang Mai, then Ayutthaya", None),
+    ("Bangkok,TH Chiang_Mai,TH Ayutthaya,TH", THAI, "Thailand trip ending in Ayutthaya", None),
+    ("London,GB Edinburgh,GB Oxford,GB", {"london": "LHR,LGW", "edinburgh": "EDI", "oxford": "LHR"}, "UK in July", "London,GB Oxford,GB Edinburgh,GB"),
+    ("Tokyo,JP Kyoto,JP Osaka,JP", {"tokyo": "HND,NRT", "kyoto": "KIX", "osaka": "KIX"}, "Japan", None),
+    ("Tokyo,JP Kyoto,JP Tokyo,JP", {"tokyo": "HND,NRT", "kyoto": "KIX"}, "Japan", None),
+    ("Reykjavik,IS Vik,IS Akureyri,IS", {}, "Iceland", None),
+])
+def test_cities_that_share_an_airport_are_visited_together(cities, airports, message, order):
+    from musafir.agent import by_airport
+
+    listed = lambda text: text.replace("_", " ").replace(",TH ", ",TH;").replace(",GB ", ",GB;").replace(",JP ", ",JP;").replace(",IS ", ",IS;").split(";")
+    assert by_airport(listed(cities), airports, message) == listed(order or cities)
+
+
+@pytest.mark.parametrize("names, codes, answer, order, home_from", [
+    # The first reading knew no airport for the last city, so the flight home left from the city before.
+    (["Bangkok,TH", "Chiang Mai,TH", "Ayutthaya,TH"], {"Bangkok": "BKK", "Chiang Mai": "CNX"}, {"Ayutthaya": "BKK"}, ["Bangkok,TH", "Ayutthaya,TH", "Chiang Mai,TH"], "CNX"),
+    (["Bangkok,TH", "Chiang Mai,TH", "Ayutthaya,TH"], {"Bangkok": "BKK", "Chiang Mai": "CNX"}, {}, ["Bangkok,TH", "Ayutthaya,TH", "Chiang Mai,TH"], "CNX"),
+    (["Athens,GR", "Santorini,GR"], {"Athens": "ATH"}, {"Santorini": "JTR"}, ["Athens,GR", "Santorini,GR"], "JTR"),
+    (["Zurich,CH", "Interlaken,CH"], {"Zurich": "ZRH"}, {}, ["Zurich,CH", "Interlaken,CH"], "ZRH"),
+])
+def test_the_trip_ends_where_the_flight_home_leaves(replies, monkeypatch, names, codes, answer, order, home_from):
+    from musafir import agent
+
+    monkeypatch.setattr(agent, "NEW_PLANNER", True)
+    monkeypatch.delenv("GEOAPIFY_API_KEY", raising=False)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    first = {"request": "a week away", "city": names[0], "days": 7, "from_city": "Delhi,IN", "cities": names, "airports": codes | {"Delhi": "DEL"}}
+    replies["JSON"][:] = [json.dumps(first), json.dumps(answer)]
+    replies["day-by-day"][:] = [json.dumps({"places": [
+        {"name": f"Old Town {i}", "city": c.split(",")[0], "lat": 10 + 3 * i, "lon": 100} for i, c in enumerate(names)
+    ]})]
+    state = plan("Plan a 7 days trip from Delhi")
+    assert state["cities"] == order and state["reading"][0]["cities"] == order
+    assert agent.flies_from(order, state["airports"]) == order[-1].split(",")[0]
+    assert state["airports"][order[-1].split(",")[0].lower()] == home_from
+    assert f"Flight: {order[-1].split(',')[0]} to Delhi" in state["itinerary"]

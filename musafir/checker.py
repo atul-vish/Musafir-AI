@@ -651,22 +651,25 @@ def check_summary(summary: str, itinerary: str, kinds_seen: str = "") -> str:
         return any(kind not in shown for kind in kinds)
 
     lines = []
+    tips = False
     for line in summary.split("\n"):
+        tips = tips or "recommendation" in line.lower()
         if AIRPORT_TIP.search(line) and re.match(r"\s*(?:[-*•]|\d+[.)])\s", line):
             continue
         label = re.match(r"\W*\*\*[^*]+\*\*:?\s*|\W*", line)[0]
         sentences = [s for s in re.split(r"(?<=[.!?]) +(?=\S)", line[len(label) :]) if s.strip()]
         kept = [s for s in sentences if not missing(s)]
-        if sentences and not kept:
-            if len(sentences) == 1 and re.match(r"\s*(?:[-*•]|\d+[.)])\s", line):
+        towns = [*dict.fromkeys(
+            town.strip()
+            for day in read_days(itinerary) if day.title
+            for town in day.title.split(" – ")[0].split("→")
+        )]
+        lost = len(towns) > 1 and len(kept) < len(sentences) and not tips and any(town not in " ".join(kept) for town in towns)
+        if sentences and (not kept or lost):
+            if not kept and len(sentences) == 1 and re.match(r"\s*(?:[-*•]|\d+[.)])\s", line):
                 continue  # one tip less
-            towns = dict.fromkeys(
-                town.strip()
-                for day in read_days(itinerary) if day.title
-                for town in day.title.split(" – ")[0].split("→")
-            )
             *first, last = towns or ["the places below"]
-            kept = [f"A trip to {', '.join(first)} and {last}." if first else f"A trip to {last}."]
+            kept = [f"A trip to {', '.join(first)} and {last}." if first else f"A trip to {last}.", *kept]
         lines.append(label + " ".join(kept) if sentences else line)
     return "\n".join(lines)
 

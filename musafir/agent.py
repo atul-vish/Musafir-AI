@@ -484,6 +484,16 @@ async def read_trip(ctx: Context, node_input: str, user_message: str) -> str:
             cities, days = road["cities"], road["days"]
             city = cities[0]
             ctx.state["cities"], ctx.state["city"] = cities, city
+    if not ctx.state["land"]:
+        order, ctx.state["airports"] = await fix_order(ctx, cities, ctx.state["airports"], user_message, bool(kept))
+        if order[-1:] != cities[-1:]:
+            ctx.state["airport_ride"] = 0  # the old last city's
+        cities, city = order, order[0] if order else ""
+        ctx.state["cities"], ctx.state["city"] = cities, city
+        ctx.state["domestic"] = bool(city) and country(cities[-1]) == country(trip.get("from_city") or "")
+        if ctx.state["reading"]:  # a later change starts from this
+            now = {"cities": cities, "airports": ctx.state["airports"], "airport_ride": ctx.state["airport_ride"]}
+            ctx.state["reading"] = [ctx.state["reading"][0] | now, *ctx.state["reading"][1:]]
     # The hotel dates and the itinerary must agree on it.
     ctx.state["days"] = days or (max(5, len(cities) + 1) if cities else 0)
     ctx.state["asked_mode"] = asked
@@ -530,6 +540,54 @@ def flies_from(cities: list, airports: dict) -> str:
     """The last city with an airport, for the flight home."""
     names = [name_of(city) for city in cities]
     return next((n for n in reversed(names) if n.lower() in airports), names[-1] if names else "")
+
+
+def shares_airport(a: str, b: str, airports: dict) -> bool:
+    codes = [set(filter(None, airports.get(name_of(city).lower(), "").split(","))) for city in (a, b)]
+    return bool(codes[0] & codes[1])
+
+
+def by_airport(cities: list, airports: dict, message: str) -> list:
+    """The cities with those that share an airport next to each other, so that
+    nobody flies back to where they have been. An order the user gave is kept."""
+    said = [message.lower().find(name_of(city).lower()) for city in cities]
+    ending = re.search(rf"(?i)\b(?:end|finish|last|final)\w*\b[^.!?]*\b{re.escape(name_of(cities[-1]))}\b", message)
+    if ending or len(set(cities)) < len(cities) or -1 not in said and said == sorted(said):
+        return cities
+    order = []
+    for city in cities:
+        near = [i for i, c in enumerate(order) if country(c) == country(city) and shares_airport(c, city, airports)]
+        order.insert(near[-1] + 1 if near else len(order), city)
+    return order
+
+
+async def fix_order(ctx: Context, cities: list, airports: dict, message: str, keep: bool) -> tuple[list, dict]:
+    """The cities so that the trip ends where the flight home leaves, and the
+    airport of each. The fast model leaves out cities that have none of their own."""
+    missing = [name_of(c) for c in cities if name_of(c).lower() not in airports]
+    if missing and len(cities) > 1:
+        try:
+            reply = await ctx.run_node(
+                trip_retry,
+                node_input="Which airport with many flights do people use for each of these places? Take the nearest "
+                f"one where a place has none of its own.\n{'; '.join(c for c in cities if name_of(c) in missing)}\n"
+                'Reply with ONLY a JSON object of the names without the country code and IATA codes, such as {"Kyoto": "KIX"}.',
+            )
+            found = json.loads(re.search(r"\{.*\}", reply, re.DOTALL).group())
+            airports = airports | {
+                town.lower(): found[town] for town in missing if re.fullmatch(r"[A-Z]{3}", str(found.get(town)))
+            }
+        except Exception as error:
+            logger.warning("No airports for %s: %s", missing, type(error).__name__)
+    if len(cities) > 1 and not keep:
+        cities = by_airport(cities, airports, message)
+    if cities and airports and name_of(cities[-1]).lower() not in airports:  # still unknown
+        at = next((i for i in reversed(range(len(cities))) if name_of(cities[i]).lower() in airports), None)
+        if at:
+            cities = [*cities[:at], *cities[at + 1 :], cities[at]]
+        elif at == 0:  # in and out by the same airport
+            airports = airports | {name_of(cities[-1]).lower(): airports[name_of(cities[0]).lower()]}
+    return cities, airports
 
 
 def ride_home(cities: list, airports: dict, airport_ride: int) -> int:

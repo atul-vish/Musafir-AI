@@ -44,6 +44,8 @@ CORRECTED = {"Al Fahidi Fort Museum": {"kind": "museum", "opens": 10 * 60, "clos
     # Evening shows every half hour. The two early ones are easy to miss.
     "Dubai Fountain": {"kind": "evening", "opens": 18 * 60, "closes": 23 * 60, "minutes": 30, "usd": 0},
 }
+# Seen on the ticket of a bigger place, so not a visit of its own.
+INSIDE = {r"wat phra kaew|emerald buddha": "Grand Palace", r"sistine chapel": "Vatican Museum"}
 # Train fares the AI puts far too low, in dollars.
 FARES = {frozenset(("tokyo", "kyoto")): 90, frozenset(("tokyo", "osaka")): 95}
 # Countries whose trains between cities run at about 200 km/h.
@@ -128,12 +130,14 @@ Reply with JSON only, {wanted} places or a few less, the best first, spread over
 the cities:
 {{"places": [{{"name": "Fort Aguada", "city": "Goa", "kind": "sight",
   "minutes": 90, "price_usd": 0, "lat": 15.4920, "lon": 73.7737,
-  "opens": "09:30", "closes": "18:00", "closed": ["Friday"]}}]}}
+  "opens": "09:30", "closes": "18:00", "closed": ["Friday"], "inside": ""}}]}}
 
 kind is one of {", ".join(KINDS)}. price_usd is the entry price for one
 foreign adult, 0 if it is free. opens and closes are the hours in the month of the visit, and
 closed lists the weekdays it is shut, or [] if it opens every day. Most museums and
-many palaces shut one day a week. Leave out a place that is shut on those dates,
+many palaces shut one day a week. inside is the name of the bigger place
+that a place is a part of and shares its ticket with, as Wat Phra Kaew is of the Grand
+Palace, otherwise "". Leave out a place that is shut on those dates,
 for repairs or for the season. Where a desert safari is sold, include
 one named "Desert Safari". Name only places that exist and are open. No restaurants, hotels,
 stations or airports, and no whole town or district.
@@ -315,8 +319,12 @@ def read(reply: str, cities: list) -> list:
             "minutes": int(min(240, max(30, number(item.get("minutes"), 90)))),
             "usd": min(MOST.get(kind, 40), max(0, number(item.get("price_usd")))), "source": "estimate", "said": at,
             "told": None not in [read_time(str(item.get(key) or "")) for key in ("opens", "closes")],
+            "inside": next((whole for part, whole in INSIDE.items() if re.search(part, name, re.I)), str(item.get("inside") or "")),
         })
-    return places
+    # One visit for a place and what is inside it on the same ticket.
+    return [p for p in places if not (len(p["inside"]) > 3 and any(
+        p["inside"].lower() in q["name"].lower() and q is not p and q["city"] == p["city"] and not q["inside"] for q in places
+    ))]
 
 
 class Trip:
@@ -352,9 +360,10 @@ class Trip:
         """How to go from one city to another: the mode, minutes and dollars for
         everyone. As the AI says if that can be true, otherwise by the distance."""
         ends = {name(a).lower(), name(b).lower()}
+        one_airport = km <= SLOW_TRAIN and set.intersection(*(set(self.airports.get(end, end).split(",")) for end in ends))
         for ride in self.rides:
             by, minutes = ride["by"], ride["minutes"]
-            if set(ride["ends"]) != ends or by == "flight" and self.land:
+            if set(ride["ends"]) != ends or by == "flight" and (self.land or one_airport):
                 continue
             if max(20, km / 1.3 / BETWEEN[by][1] * 60) <= minutes <= (20 if by == "flight" else 10) * 60:
                 usd = min(max(ride["usd"], 1), 20 + km * 0.6)
@@ -535,10 +544,13 @@ def airport(trip: Trip, city: str, code: str, full: str = "") -> tuple[str, int,
     listed = trip.hotel(city).get("airports") or {}
     ways = listed.get(full) or ({} if full else next(iter(listed.values()), {}))  # not another airport's
     cab = trip.cab or trip.level < 1
-    if code not in AIRPORTS and ways:  # nobody spends 45 minutes more on the bus with luggage
+    usual = trip.airport_ride if code and trip.cities and city == trip.cities[-1] else 0
+    # The known times are those of the airport's own city, not of a town two hours away.
+    shared = any(code in trip.airports.get(name(c).lower(), "").split(",") for c in trip.cities if c != city)
+    known = code in AIRPORTS and not (shared and max(ways.get("taxi") or 0, usual) > minutes + 30)
+    if not known and ways:  # nobody spends 45 minutes more on the bus with luggage
         cab = cab or not ways.get("public") or ways["public"] > ways["taxi"] + 45
-    if code not in AIRPORTS:  # the hotel listing can name another airport than the flight's
-        usual = trip.airport_ride if code and trip.cities and city == trip.cities[-1] else 0
+    if not known:  # the hotel listing can name another airport than the flight's
         minutes = ways.get("taxi" if cab else "public") or usual or minutes
         if cab and ways:  # by its length, as an airport can be next to the town
             taxi = min(120, max(5, 2 + (minutes - 5) / 1.7))
@@ -744,7 +756,9 @@ def schedule(state: dict, places: list, start: date | None) -> tuple[str, dict]:
                     lands = max(0, departs + hours + ahead)
                     # shortcut: a night in the air needs a day more in that city, else it is cut off at midnight.
                     over = lands >= 24 * 60 and number_ + 1 < total and stay[number_] == city
-                    day.add(departs, f"Flight: {name(before)} to {name(city)}, lands at {clock(lands % (24 * 60) if over else min(lands, 1439))}{' next day' if over else ''} local time", trip.money(usd))
+                    codes = [trip.airports.get(name(c).lower(), "").split(",")[0] for c in (before, city)]
+                    by_way = f", from {codes[0]} to {codes[1]}" if all(codes) else ""  # a town can have none of its own
+                    day.add(departs, f"Flight: {name(before)} to {name(city)}{by_way}, lands at {clock(lands % (24 * 60) if over else min(lands, 1439))}{' next day' if over else ''} local time", trip.money(usd))
                     day.lunch = True
                     if over:
                         late, sights, night = lands - 24 * 60, False, None
