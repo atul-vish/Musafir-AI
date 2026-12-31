@@ -41,7 +41,6 @@ from musafir.checks import (
     fix_places,
     insert_days,
     label_free,
-    unpaid_pass,
     unpriced,
 )
 from musafir.costs import read_cost, with_totals

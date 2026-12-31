@@ -3,10 +3,10 @@ where they are; the distances, times, fares and missing rows are worked out here
 
 import re
 from datetime import date
-from math import asin, ceil, cos, radians, sin, sqrt
+from math import ceil
 from statistics import median
 
-from .checker import DESERT
+from .checker import DESERT, road_km
 from .checks import CAR, INCLUDED, last_cell, moves_city, split_days
 from .costs import read_cost
 from .flights import DAY, clock, join_row, read_time, split_row
@@ -60,13 +60,6 @@ def read_places(itinerary: str) -> tuple[str, dict]:
         elif not re.fullmatch(r"\W*places\W*", line, re.I):
             lines.append(line)
     return "\n".join(lines).rstrip() if places else itinerary, places
-
-
-def road_km(a: list, b: list) -> float:
-    """By road: about 1.3 times the straight line."""
-    (lat1, lon1), (lat2, lon2) = (map(radians, place) for place in (a, b))
-    h = sin((lat2 - lat1) / 2) ** 2 + cos(lat1) * cos(lat2) * sin((lon2 - lon1) / 2) ** 2
-    return 1.3 * 2 * 6371 * asin(sqrt(h))
 
 
 def travel(km: float, rides: float, adults: int, cab: bool) -> tuple[str, int, float]:

@@ -101,7 +101,7 @@ def name_of(city: str) -> str:
     return city.split(",")[0].strip()
 
 
-def km_between(a: list, b: list) -> float:
+def road_km(a: list, b: list) -> float:
     """By road: about 1.3 times the straight line."""
     (lat1, lon1), (lat2, lon2) = (map(radians, place) for place in (a, b))
     h = sin((lat2 - lat1) / 2) ** 2 + cos(lat1) * cos(lat2) * sin((lon2 - lon1) / 2) ** 2
@@ -354,7 +354,7 @@ def moves(state: dict, days: list):
             if len(words(name)) <= 5 or words(name) not in said:
                 continue
             for at in spots:
-                rank = (bool(area) and words(area) in said, len(name), -(km_between(at, near) if near else 0))
+                rank = (bool(area) and words(area) in said, len(name), -(road_km(at, near) if near else 0))
                 best = max(best or (rank, at), (rank, at))
         return best and best[1]
 
@@ -393,7 +393,7 @@ def moves(state: dict, days: list):
                 here, place = None, "?"
                 continue
             if NIGHT.match(row.text):
-                if place == "out" and (tonight is None or here is None or km_between(here, tonight) > 1.5):
+                if place == "out" and (tonight is None or here is None or road_km(here, tonight) > 1.5):
                     yield on(row, "R6", "the plan does not say how the traveller gets back to the hotel.")
                 if hotel and city and hotel.get("city") and hotel["city"] != city and hotel["city"] in cities:
                     yield on(row, "R6", f"the hotel is in {hotel['city']}, but the day ends in {city}.")
@@ -405,28 +405,28 @@ def moves(state: dict, days: list):
                 nearest = after if after and not RIDE.match(after.text) and not NIGHT.match(after.text) else None
                 to = base if back else spot(re.split(r"\bto\b", row.text)[-1], base) or (nearest and spot(nearest.text, base))
                 if here and to and after:
-                    km = km_between(here, to)
+                    km = road_km(here, to)
                     walks = row.text.lower().startswith("walk")
                     if km < 200 and after.at - row.at + 10 < (km * 12 if walks else least_minutes(km)) and not re.search(r"shinkansen|express", row.text, re.I):
                         yield on(row, "R5", f"about {km:.0f} km is too far for the {after.at - row.at} minutes until {after.clock}.")
                 here, place = to, "hotel" if back else "out"
                 continue
             if AT_HOTEL.search(row.text):
-                if CHECK_IN.search(row.text) or not here or not base or km_between(here, base) <= 2:
+                if CHECK_IN.search(row.text) or not here or not base or road_km(here, base) <= 2:
                     here, place = base, "hotel"
                     continue
             at = spot(row.text, base)
             if place == "hotel" and not at and (CHECK_IN.search(row.text) or not re.search(r"\W[A-Z]", row.text)):
                 continue  # it names no other place
-            if at and base and km_between(at, base) > 200 and MEAL.search(row.text):
+            if at and base and road_km(at, base) > 200 and MEAL.search(row.text):
                 at = None  # another restaurant of the chain
-            if at and base and km_between(at, base) > 200:
-                yield on(row, "R10", f"its position is about {km_between(at, base):,.0f} km from the hotel.")
+            if at and base and road_km(at, base) > 200:
+                yield on(row, "R10", f"its position is about {road_km(at, base):,.0f} km from the hotel.")
                 here, place = None, "out"
                 continue
-            if at and here and (km := km_between(here, at)) > 2.5:
+            if at and here and (km := road_km(here, at)) > 2.5:
                 yield on(row, "R6", f"the plan does not say how the traveller gets there, about {km:.0f} km.")
-            if place == "hotel" and (at is None or here and km_between(here, at) <= 2.5) and (MEAL.search(row.text) or at):
+            if place == "hotel" and (at is None or here and road_km(here, at) <= 2.5) and (MEAL.search(row.text) or at):
                 here = at or here  # around the corner
                 continue
             here, place = at or here, "out"
