@@ -290,6 +290,7 @@ def test_the_hours_and_closed_days_the_ai_states_are_kept():
 
 @pytest.mark.parametrize("name, fields", [
     ("Tsukiji Outer Market", {"closes": 14 * 60, "closed": [6]}),
+    ("teamLab Planets", {"usd": 25}),
     ("Meiji Jingu Shrine", {"closes": 16 * 60 + 20}),
     ("Shinjuku Gyoen National Garden", {"closes": 16 * 60 + 30, "closed": [0]}),
 ])
@@ -497,3 +498,33 @@ def test_the_airport_ride_is_the_one_of_the_flights_airport():
     assert ride("Beauvais Airport") == ("Public transport", 95)
     assert ride("Not Listed Airport") == ("Public transport", 85)  # as the AI says, not Orly's
     assert ride("Far Airport") == ("Taxi", 40)
+
+
+def test_a_place_asked_for_is_visited_even_if_it_was_already_suggested():
+    cities = ["Tokyo,JP"]
+    listed = [{"name": f"Park {c}", "city": "Tokyo", "kind": "park", "lat": 35.68, "lon": 139.76, "minutes": 120} for c in "ABCDEFGHIJKL"]
+    listed.append({"name": "Sky Building", "city": "Tokyo", "lat": 35.68, "lon": 139.76})
+    places = planner.read(json.dumps({"places": listed}), cities)
+    state = trip(0)[1] | {"cities": cities, "days": 3, "live_hotels": [], "live_flight": None, "land": None}
+    assert "Sky Building" not in planner.build(state, [dict(p) for p in places])[0]  # there is no room for it
+    reply = json.dumps({"remove": ["Park B"], "add": [{"name": "Sky Building", "city": "Tokyo", "lat": 35.68, "lon": 139.76}]})
+    plan = planner.build(state, planner.edit(places, reply, cities))[0]
+    assert "Sky Building" in plan and "Park B" not in plan
+
+
+def test_the_plan_says_when_an_asked_place_does_not_fit():
+    old = {"name": "Sky Building", "asked": True}
+    state = {"kept_places": [{"name": "Sky Building"}], "candidates": [old], "not_changed": False}
+
+    class State(dict):
+        def to_dict(self):
+            return dict(self)
+
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from musafir import agent
+
+    ctx = SimpleNamespace(state=State(state))
+    with patch.object(agent, "NEW_PLANNER", True), patch.object(agent.planner, "build", lambda *_: ("**Day 1**", {})):
+        assert "Sky Building did not fit" in asyncio.run(agent.corrected(ctx, False))

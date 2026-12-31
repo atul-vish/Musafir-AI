@@ -59,8 +59,9 @@ CLOSED = re.compile(r"(?i)daikanransha|palette town|venusfort|oedo onsen|robot r
 SPECIAL_DAYS = {r"anjuna flea": {2}, r"arpora.*market|market.*arpora": {5}, r"chatuchak": {5, 6}}
 
 
-# Hours the map and the AI often get wrong.
+# Hours and entry prices the map and the AI often get wrong.
 HOURS = {
+    r"team.?lab planets": {"usd": 25},  # JPY 3,600-3,800 in early 2027; the AI has said free
     r"tokyo national museum": {"closed": [0]},
     r"tsukiji.*market": {"closes": 14 * 60, "closed": [6]},
     r"meiji (?:jingu|shrine)": {"closes": 16 * 60 + 20},  # January; a little later from February
@@ -185,7 +186,11 @@ def edit(places: list, reply: str, cities: list) -> list | None:
         added = read(json.dumps({"places": change.get("add") or []}), cities)
     except (TypeError, ValueError, AttributeError):
         return None
-    added = [p for p in added if all(words_of(p["name"]) != words_of(old["name"]) for old in places)]
+    # What was asked for is planned before the rest, also when it was already listed.
+    wanted = [words_of(p["name"]) for p in added]
+    places = [p | {"asked": True} if words_of(p["name"]) in wanted else p for p in places]
+    asked = any(p.get("asked") for p in places)
+    added = [p | {"asked": True} for p in added if all(words_of(p["name"]) != words_of(old["name"]) for old in places)]
     result, spare, gone = [], list(added), False
     for place in places:
         own = words_of(place["name"])
@@ -197,7 +202,7 @@ def edit(places: list, reply: str, cities: list) -> list | None:
         if match:
             spare.remove(match)
             result.append(match)
-    return [*spare, *result] if gone or added else None  # the rest go first, to be fitted in
+    return [*spare, *result] if gone or added or asked else None  # the rest go first, to be fitted in
 
 
 def number(value, default: float = 0) -> float:
@@ -427,7 +432,7 @@ def fill(trip: Trip, day: Day, places: list, start: int, base: list, end: int, m
         chosen.append(min(rest, key=lambda p: road_km(near, p["at"])) if near else rest[0])
     best = max(
         (simulate(trip, day, order, start, base, end, back) for order in permutations(chosen)),
-        key=lambda found: (len(found[1]), -found[2]),
+        key=lambda found: (sum(p.get("asked", False) for p in found[1]), len(found[1]), -found[2]),
     )
     plan, done, _, now = best
     day.rows, day.lunch, day.dinner = plan.rows, plan.lunch, plan.dinner
@@ -559,6 +564,7 @@ def schedule(state: dict, places: list, start: date | None) -> tuple[str, dict]:
         remaining = max(1, sum(1 for c in stay[number_ - 1 :] if c == city))
         if remaining == 1:  # the day trip goes on the last day here
             here.sort(key=lambda p: not p.get("trip"))
+        here.sort(key=lambda p: not p.get("asked"))
         # Keep enough for the later days of this city.
         here = here[: max(1, -(-len(here) // remaining)) + PER_DAY] if here else []
         end, sights = END, True

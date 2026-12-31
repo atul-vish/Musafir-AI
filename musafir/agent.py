@@ -1131,7 +1131,10 @@ async def corrected(ctx: Context, review: bool) -> str:
             itinerary = f"> **⚠ The app could not make that change.** This is your earlier plan.\n\n{itinerary}"
         elif kept := ctx.state.get("kept_places"):
             old = {p["name"] for p in kept}
-            left_out = [p["name"] for p in ctx.state["candidates"] if p["name"] not in old and p["name"] not in itinerary]
+            left_out = [
+                p["name"] for p in ctx.state["candidates"]
+                if (p.get("asked") or p["name"] not in old) and p["name"] not in itinerary
+            ]
             if left_out:
                 itinerary = f"> **⚠ {', '.join(left_out)} did not fit into the days,** so it is not in the plan.\n\n{itinerary}"
         if not ctx.state.get("candidates"):
