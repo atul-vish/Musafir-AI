@@ -385,7 +385,8 @@ async def read_trip(ctx: Context, node_input: str, user_message: str) -> str:
     change = planner.typed_after(user_message, first)
     kept = []
     if NEW_PLANNER and before and planner.is_edit(change) and previous_trip(ctx.state, change):
-        kept = ctx.state.get("candidates") or []
+        # Now, as the reply of the itinerary agent takes the place of the old plan.
+        kept = planner.pin(ctx.state.get("candidates") or [], ctx.state.get("itinerary") or "")
         towns = found[0].get("cities") if found else None
         known = {name_of(c).lower() for c in before[0].get("cities") or []}
         if any(name_of(c).lower() not in known and planner.goes_to(change, name_of(c)) for c in towns or []):

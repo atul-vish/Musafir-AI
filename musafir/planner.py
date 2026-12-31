@@ -66,6 +66,8 @@ HOURS = {
     r"team.?lab planets": {"usd": 25},  # JPY 3,600-3,800 in early 2027; the AI has said free
     r"tokyo national museum": {"closed": [0]},
     r"kyoto railway museum": {"closed": [2]},
+    r"museum of (?:prehistoric )?thera": {"closes": 15 * 60 + 30},  # winter
+    r"^(?:the )?(?:athens )?acropolis(?: of athens)?$": {"usd": 33},  # EUR 30
     r"tsukiji.*market": {"closes": 14 * 60, "closed": [6]},
     r"meiji (?:jingu|shrine)": {"closes": 16 * 60 + 20},  # January; a little later from February
     r"shinjuku gyoen": {"opens": 9 * 60, "closes": 16 * 60 + 30, "closed": [0]},
@@ -185,6 +187,17 @@ def words_of(name: str) -> set:
     return set(re.findall(r"\w+", name.lower())) - {"the", "visit", "of"}
 
 
+def pin(places: list, itinerary: str) -> list:
+    """The places, each with the day the plan has it on, so that a change leaves
+    the others where they are."""
+    days = {}
+    parts = re.split(r"\*\*Day (\d+) ", itinerary)
+    for number_, text in zip(parts[1::2], parts[2::2]):
+        for found in re.findall(r"\| (?:Visit|Explore) (.+?)(?: \(entry\))? \|", text):
+            days[found] = int(number_)
+    return [{k: v for k, v in p.items() if k != "day"} | ({"day": days[p["name"]]} if p["name"] in days else {}) for p in places]
+
+
 def edit(places: list, reply: str, cities: list, message: str = "") -> list | None:
     """The places with the change made, each new one where the one it replaces
     was. None if the reply changes nothing, or brings in a place other than the one named."""
@@ -206,18 +219,27 @@ def edit(places: list, reply: str, cities: list, message: str = "") -> list | No
     places = [p | {"asked": True} if words_of(p["name"]) in wanted else p for p in places]
     asked = any(words_of(p["name"]) in wanted for p in places)
     added = [p | {"asked": True} for p in added if all(words_of(p["name"]) != words_of(old["name"]) for old in places)]
-    result, spare, gone = [], list(added), False
+    result, spare, gone, freed = [], list(added), False, []
     for place in places:
         own = words_of(place["name"])
         if not any(words and (words <= own or own <= words) for words in unwanted):
             result.append(place)
             continue
         gone = True
+        if "day" in place:
+            freed.append((place["city"], place["day"]))
         match = next((p for p in spare if p["city"] == place["city"]), None)
         if match:
             spare.remove(match)
             result.append(match)
-    return [*spare, *result] if gone or added or asked else None  # the rest go first, to be fitted in
+    changed = [*spare, *result]  # the rest go first, to be fitted in
+    for i, place in enumerate(changed):  # what is asked for takes the day that is freed
+        if place.get("asked") and "day" not in place:
+            found = next((f for f in freed if f[0] == place["city"]), None)
+            if found:
+                freed.remove(found)
+                changed[i] = place | {"day": found[1]}
+    return changed if gone or added or asked else None
 
 
 def number(value, default: float = 0) -> float:
@@ -579,11 +601,14 @@ def schedule(state: dict, places: list, start: date | None) -> tuple[str, dict]:
             and road_km(base, p["at"]) <= (CHEAP_FAR if trip.tight and p["name"].lower() not in trip.said else FAR)
         ]
         remaining = max(1, sum(1 for c in stay[number_ - 1 :] if c == city))
+        pinned = any("day" in p for p in places)
+        if pinned:  # a changed plan: each day keeps its own sights
+            here = [p for p in here if p.get("day") == number_ or p.get("asked") and p.get("day", 0) < number_]
         if remaining == 1:  # the day trip goes on the last day here
             here.sort(key=lambda p: not p.get("trip"))
         here.sort(key=lambda p: not p.get("asked"))
         # Keep enough for the later days of this city.
-        here = here[: max(1, -(-len(here) // remaining)) + PER_DAY] if here else []
+        here = here if pinned else here[: max(1, -(-len(here) // remaining)) + PER_DAY]
         end, sights = END, True
 
         leaving = None  # the rows of the journey home
@@ -694,7 +719,7 @@ def schedule(state: dict, places: list, start: date | None) -> tuple[str, dict]:
         if tour:
             end = 14 * 60 + 15
         if sights and free < end - 90:
-            share = -(-sum(1 for x in left if x["city"] == city and x["kind"] != "safari") // remaining)
+            share = len(here) if pinned else -(-sum(1 for x in left if x["city"] == city and x["kind"] != "safari") // remaining)
             done, free = fill(trip, day, here, free, base, end, min(PER_DAY, max(2, share)), back)
             if free < 16 * 60 and not last and not first and not tour:
                 if not day.lunch and free <= 13 * 60 + 30:
@@ -748,7 +773,12 @@ def build(state: dict, places: list) -> tuple[str, dict]:
             first <= start + timedelta(days=(state.get("days") or 5) - 1) and start <= last and re.search(pattern, p["name"], re.I)
             for pattern, (first, last) in SHUT.items()
         )]
+    if start and start.month in (11, 12, 1, 2, 3, 4):  # outdoor pools are shut
+        places = [p for p in places if not (p["at"][0] > 30 and re.search(r"(?i)\b(?:water ?park|aqua ?park)\b", p["name"]))]
     for place in places:
+        if start and re.search(r"(?i)\bsunset\b", place["name"]):
+            dark = sunset(place["at"][0], start)
+            place["opens"], place["closes"] = dark - 60, dark + 60
         if start and place["kind"] in ("park", "beach") and abs(place["at"][0]) > 30:
             place["closes"] = min(place["closes"], sunset(place["at"][0], start))
         for pattern, open_on in SPECIAL_DAYS.items():

@@ -645,7 +645,7 @@ def check_summary(summary: str, itinerary: str, kinds_seen: str = "") -> str:
     shown = words(f"{itinerary} {kinds_seen}")
 
     def missing(sentence: str) -> bool:
-        if re.search(r"(?i)\b(?:replac(?:es|ed|ing)|swaps|swapped|swapping)\b", sentence):
+        if re.search(r"(?i)\b(?:replac(?:es|ed|ing)|swaps|swapped|swapping|full days?)\b", sentence):
             return True  # the plan shows what changed, the summary cannot know it
         kinds = {re.sub(r"(?:ies|y)$", "", kind.lower()) for kind in re.findall(rf"(?i)\b({SIGHTS})s?\b", sentence)}
         return any(kind not in shown for kind in kinds)

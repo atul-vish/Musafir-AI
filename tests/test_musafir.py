@@ -2648,3 +2648,21 @@ def test_a_long_trip_to_a_country_is_not_kept_to_one_city():
     assert not one(japan, "Plan a 7 days Tokyo trip from Delhi")  # the user named it
     assert not one(japan | {"days": 4}, "Plan a 4 days Japan trip from Delhi")
     assert not one(japan | {"cities": ["Tokyo,JP", "Kyoto,JP"]}, "Plan a 7 days Japan trip from Delhi")
+
+
+def test_a_swap_in_a_conversation_leaves_the_other_sights_on_their_days(replies, monkeypatch):
+    from musafir import agent
+
+    monkeypatch.setattr(agent, "NEW_PLANNER", True)
+    monkeypatch.delenv("GEOAPIFY_API_KEY", raising=False)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    place = lambda name, i: {"name": name, "city": "Dubai", "kind": "park", "lat": 25.19 + i / 300, "lon": 55.27, "minutes": 120}
+    replies["JSON"][:] = ['{"request": "5 day Dubai trip", "city": "Dubai,AE", "days": 5}']
+    listed = json.dumps({"places": [place(f"Park {c}", i) for i, c in enumerate("ABCDEFGHIJKLMNOP")]})
+    visits = lambda state: [re.findall(r"Explore (Park \w|Sky Garden)", day) for day in re.split(r"\*\*Day \d+ ", state["itinerary"])[1:]]
+    replies["day-by-day"][:] = [listed]
+    before = visits(plan("5 days in Dubai"))
+    old = [name for day in before for name in day][-1]
+    replies["day-by-day"][:] = [listed, json.dumps({"remove": [old], "add": [place("Sky Garden", 8)]})]
+    after = visits(plan("5 days in Dubai", f"swap {old} for Sky Garden"))
+    assert [sorted(day) for day in after] == [sorted("Sky Garden" if n == old else n for n in day) for day in before]

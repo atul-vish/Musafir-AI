@@ -576,3 +576,41 @@ def test_a_city_inside_a_place_name_is_not_a_new_city_to_go_to(change, city, new
 def test_the_summary_does_not_narrate_a_swap():
     summary = "Three days in Tokyo. A visit to the Sky Building replaces the old stop."
     assert check_summary(summary, "**Day 1 – Tokyo**") == "Three days in Tokyo."
+
+
+def test_a_swap_leaves_the_other_sights_on_their_days():
+    cities = ["Tokyo,JP"]
+    listed = [{"name": f"Park {c}", "city": "Tokyo", "kind": "park", "lat": 35.68 + i / 300, "lon": 139.76, "minutes": 120} for i, c in enumerate("ABCDEFGHIJKL")]
+    places = planner.read(json.dumps({"places": listed}), cities)
+    state = trip(0)[1] | {"cities": cities, "days": 3, "live_hotels": [], "live_flight": None, "land": None}
+    visits = lambda plan: [re.findall(r"Explore (Park \w|Sky Building)", day) for day in re.split(r"\*\*Day \d+ ", plan)[1:]]
+    before = planner.build(state, [dict(p) for p in places])[0]
+    old = next(day for day in visits(before) if day)[0]
+    reply = json.dumps({"remove": [old], "add": [{"name": "Sky Building", "city": "Tokyo", "kind": "park", "lat": 35.68, "lon": 139.76, "minutes": 120}]})
+    changed = planner.edit(planner.pin(places, before), reply, cities, f"swap {old} for Sky Building")
+    after = visits(planner.build(state, changed)[0])
+    assert [sorted(day) for day in after] == [sorted("Sky Building" if n == old else n for n in day) for day in visits(before)]
+
+
+@pytest.mark.parametrize("name, fields", [
+    ("Archaeological Museum of Thera", {"closes": 15 * 60 + 30}),
+    ("Acropolis of Athens", {"usd": 33}),
+])
+def test_greek_hours_and_prices_are_applied(name, fields):
+    places = planner.read(json.dumps({"places": [{"name": name, "city": "Athens", "lat": 37.97, "lon": 23.72}]}), ["Athens,GR"])
+    planner.build(trip(0)[1] | {"cities": ["Athens,GR"], "days": 3, "live_hotels": []}, places)
+    assert {key: places[0][key] for key in fields} == fields
+
+
+def test_a_water_park_is_left_out_in_winter_and_a_sunset_is_seen_in_the_evening():
+    listed = [{"name": "Santorini Water Park", "city": "Santorini", "kind": "activity", "lat": 36.4, "lon": 25.47},
+              {"name": "Oia Sunset Viewpoint", "city": "Santorini", "lat": 36.46, "lon": 25.37, "opens": "00:00", "closes": "23:59"}]
+    state = trip(0)[1] | {"cities": ["Santorini,GR"], "days": 3, "live_hotels": [], "live_flight": None, "land": None, "start_date": "2027-02-01"}
+    plan = planner.build(state, planner.read(json.dumps({"places": listed}), ["Santorini,GR"]))[0]
+    assert "Water Park" not in plan
+    assert next(line for line in plan.split("\n") if "Visit Oia" in line)[2:7] >= "16:00"
+
+
+def test_the_summary_does_not_count_full_days():
+    summary = "A trip to Tokyo. Enjoy two full days of sights."
+    assert check_summary(summary, "**Day 1 – Tokyo**") == "A trip to Tokyo."
