@@ -614,3 +614,13 @@ def test_a_water_park_is_left_out_in_winter_and_a_sunset_is_seen_in_the_evening(
 def test_the_summary_does_not_count_full_days():
     summary = "A trip to Tokyo. Enjoy two full days of sights."
     assert check_summary(summary, "**Day 1 – Tokyo**") == "A trip to Tokyo."
+
+
+def test_the_nights_are_near_the_sights_not_at_a_far_airport():
+    listed = [{"name": n, "city": "Dubai", "lat": la, "lon": lo} for n, la, lo in
+              (("Burj Khalifa", 25.197, 55.274), ("Dubai Frame", 25.235, 55.3), ("Al Fahidi Fort Museum", 25.263, 55.297))]
+    far = {"name": "Al Maktoum Airport Inn", "city": "Dubai", "rate": 6000, "at": [24.93, 55.16], "airports": {}}
+    near = {"name": "Creek Hotel", "city": "Dubai", "rate": 6200, "at": [25.26, 55.29], "airports": {}}
+    state = trip(0)[1] | {"cities": ["Dubai,AE"], "days": 3, "live_hotels": [far, near], "live_flight": None, "land": None}
+    plan = planner.build(state, planner.read(json.dumps({"places": listed}), ["Dubai,AE"]))[0]
+    assert "Creek Hotel" in plan and "Al Maktoum" not in plan

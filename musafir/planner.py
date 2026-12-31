@@ -767,6 +767,21 @@ def breakfast(trip: Trip, city: str) -> str:
     return "Included" if trip.hotel(city).get("breakfast") else trip.meal("breakfast")
 
 
+def near_sights(hotels: list, places: list) -> list:
+    """The hotels with those close to the sights of their city first, so that the
+    nights are not spent by a far airport. The order is otherwise kept."""
+    def away(hotel: dict) -> float:
+        city = hotel["city"].split(",")[0].strip().lower()
+        spots = [p["at"] for p in places if p["city"].split(",")[0].strip().lower() == city]
+        if not (spots and hotel.get("at")):
+            return 0
+        middle = [sorted(at[i] for at in spots)[len(spots) // 2] for i in (0, 1)]
+        return road_km(middle, hotel["at"])
+
+    # Anything within 20 km is near enough; beyond that the nearest wins.
+    return sorted(hotels, key=lambda h: max(20, away(h)))
+
+
 def build(state: dict, places: list) -> tuple[str, dict]:
     """The finished plan with totals, and the positions of its places. A place
     that the last check rejects is left out and the plan is made again."""
@@ -808,6 +823,7 @@ def build(state: dict, places: list) -> tuple[str, dict]:
         for pattern, hours in HOURS.items():
             if re.search(pattern, place["name"], re.I):
                 place.update(hours)
+    state = state | {"live_hotels": near_sights(state.get("live_hotels") or [], places)}
     stay_in = set()  # towns that no day trip could reach
     for _ in range(6):
         shown, moved = day_trips(state, places, stay_in)
