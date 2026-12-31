@@ -5,13 +5,14 @@ gives the same plan. Turned on with MUSAFIR_PLANNER=new."""
 import json
 import re
 from datetime import date, datetime, timedelta
-from itertools import permutations
+from itertools import combinations, permutations
 from math import acos, degrees, radians, sin, tan
 from statistics import median
+from zoneinfo import ZoneInfo
 
 from .checks import label_free
 from .costs import with_totals
-from .flights import clock, read_time
+from .flights import clock, find_zone, read_time
 from .land import MODES, leaves
 from .rides import AIRPORTS, OTHER, PER_USD, level
 from .road import leave
@@ -61,16 +62,19 @@ CLOSED = re.compile(r"(?i)daikanransha|palette town|venusfort|oedo onsen|robot r
 SPECIAL_DAYS = {r"anjuna flea": {2}, r"arpora.*market|market.*arpora": {5}, r"chatuchak": {5, 6}}
 
 
-# Hours and entry prices the map and the AI often get wrong.
+# Hours and entry prices the map and the AI often get wrong. Twelve closing
+# times are those of January to December.
 HOURS = {
     r"team.?lab planets": {"usd": 25},  # JPY 3,600-3,800 in early 2027; the AI has said free
     r"tokyo national museum": {"closed": [0]},
     r"kyoto railway museum": {"closed": [2]},
-    r"museum of (?:prehistoric )?thera": {"closes": 15 * 60 + 30},  # winter
+    r"museum of (?:prehistoric )?thera": {"closes": 15 * 60 + 30},  # all year
+    r"\bwat arun\b": {"usd": 6, "closes": 18 * 60},  # THB 200
+    r"bangkok art (?:&|and) culture cent": {"usd": 0, "opens": 10 * 60, "closes": 20 * 60, "closed": [0]},
     r"^(?:the )?(?:athens )?acropolis(?: of athens)?$": {"usd": 33},  # EUR 30
     r"tsukiji.*market": {"closes": 14 * 60, "closed": [6]},
-    r"meiji (?:jingu|shrine)": {"closes": 16 * 60 + 20},  # January; a little later from February
-    r"shinjuku gyoen": {"opens": 9 * 60, "closes": 16 * 60 + 30, "closed": [0]},
+    r"meiji (?:jingu|shrine)": {"closes": [980, 1010, 1040, 1070, 1090, 1110, 1100, 1080, 1040, 1000, 970, 960]},
+    r"shinjuku gyoen": {"opens": 9 * 60, "closes": [990] * 3 + [1080] * 6 + [990] * 3, "closed": [0]},
 }
 # Shut for a while: the first and last day of the closure.
 SHUT = {r"miraikan|emerging science": (date(2026, 10, 1), date(2027, 4, 22))}
@@ -100,8 +104,9 @@ def prompt(trip_request: str, days: int, cities: list, weather: str, road: dict 
             cities, days, wanted = list(dict.fromkeys(stays)), len(stays), 4 * len(stays)
     where = ", ".join(city.split(",")[0] for city in cities) or "the destination"
     names = [city.split(",")[0] for city in cities]
-    # A city can turn into a day trip, so also the way past it.
-    pairs = [] if road else [*zip(names, names[1:]), *zip(names, names[2:])]
+    # A city can turn into a day trip, so also the way past it. And two can be
+    # swapped later, so all the ways where they are few.
+    pairs = [] if road else list(combinations(names, 2)) if len(names) < 5 else [*zip(names, names[1:]), *zip(names, names[2:])]
     rides = f"""
 Next to "places", also give "rides", how most people travel between these cities,
 or how the request asks to: {"; ".join(f"{a} to {b}" for a, b in pairs)}.
@@ -125,11 +130,11 @@ the cities:
   "minutes": 90, "price_usd": 0, "lat": 15.4920, "lon": 73.7737,
   "opens": "09:30", "closes": "18:00", "closed": ["Friday"]}}]}}
 
-kind is one of {", ".join(KINDS)}. price_usd is the entry price for one adult, 0
-if it is free. opens and closes are the hours in the month of the visit, and
+kind is one of {", ".join(KINDS)}. price_usd is the entry price for one
+foreign adult, 0 if it is free. opens and closes are the hours in the month of the visit, and
 closed lists the weekdays it is shut, or [] if it opens every day. Most museums and
-many palaces shut one day a week. Leave out a place that is shut for repairs on
-those dates. Where a desert safari is sold, include
+many palaces shut one day a week. Leave out a place that is shut on those dates,
+for repairs or for the season. Where a desert safari is sold, include
 one named "Desert Safari". Name only places that exist and are open. No restaurants, hotels,
 stations or airports, and no whole town or district.
 {rides}"""
@@ -161,7 +166,7 @@ def goes_to(change: str, city: str) -> bool:
 
 def reorder(change: str, cities: list) -> list | None:
     """The cities with two of them exchanged, if the change asks for that."""
-    found = re.search(r"(?i)\b(?:swap|switch|exchange|interchange)\s+(.+?)\s+(?:with|and|for)\s+(.+?)(?:\s+please)?[\s.,!]*$", change)
+    found = re.search(r"(?i)\b(?:swap|switch|exchange|interchange)\s+(?:the order of\s+)?(.+?)\s+(?:with|and|for)\s+(.+?)(?:\s+please)?[\s.,!]*$", change)
     names = [city.split(",")[0].strip().lower() for city in cities]
     if not found or any(found[i].lower() not in names for i in (1, 2)):
         return None
@@ -188,8 +193,9 @@ Change asked for: {message}
 Reply with JSON only, naming only what the change asks for:
 {{"remove": ["<a name from the places now>"],
   "add": [{{"name": "<the place asked for>", "city": "<one of the cities>", "kind": "sight",
-    "minutes": 90, "price_usd": 0, "lat": 35.6491, "lon": 139.7898,
-    "opens": "09:00", "closes": "21:00", "closed": []}}]}}
+    "minutes": <for the visit>, "price_usd": <entry for one foreign adult, 0 if free>,
+    "lat": <latitude>, "lon": <longitude>, "opens": "<HH:MM>", "closes": "<HH:MM>",
+    "closed": [<weekdays it is shut, such as "Monday">]}}]}}
 
 kind is one of {", ".join(KINDS)}.
 """
@@ -334,6 +340,7 @@ class Trip:
         self.tight = bool(re.search(r"(?i)\bcheap|\blow.?cost|\bbudget\b|\bunder\b.*\d", said))
         self.cab = bool(re.search(r"(?i)\b(?:taxi|cab|private car|chauffeur)", said))
         self.rides = state.get("rides") or []
+        self.airports = state.get("airports") or {}
         self.airport_ride = state.get("airport_ride") or 0  # minutes, from the last city
         # Minutes that the clocks of each country are ahead of home.
         self.clocks = {c.rpartition(",")[2]: ahead for c, ahead in zip(state.get("arrivals") or [], state.get("changes") or [])}
@@ -349,14 +356,15 @@ class Trip:
             by, minutes = ride["by"], ride["minutes"]
             if set(ride["ends"]) != ends or by == "flight" and self.land:
                 continue
-            if max(20, km / 1.3 / BETWEEN[by][1] * 60) <= minutes <= 10 * 60:
+            if max(20, km / 1.3 / BETWEEN[by][1] * 60) <= minutes <= (20 if by == "flight" else 10) * 60:
                 usd = min(max(ride["usd"], 1), 20 + km * 0.6)
                 if by == "train":
-                    usd = max(usd, FARES.get(frozenset(ends), 0))
+                    least = km * 0.13 if b.endswith(",JP") and km > 100 else 0  # what a Shinkansen costs at least
+                    usd = max(usd, least, FARES.get(frozenset(ends), 0))
                 return by, round(minutes / 5) * 5, usd * (-(-self.adults // 4) if by == "car" else self.adults)
         fast = FAST_RAIL.search(b) and km > 100
         if km > (900 if fast else SLOW_TRAIN) and not self.land:
-            return "flight", int(30 + km / 12), km * FARE * self.adults
+            return "flight", int(40 + km / 17), km * FARE * self.adults
         fare = km * 0.17 if fast else max(km, 50) * FARE / 2 * self.level
         by = "train" if fast or self.land else ""
         return by, round((30 + (km * 0.3 if fast else km)) / 15) * 15, fare * self.adults
@@ -522,16 +530,20 @@ def centre(trip: Trip, city: str, places: list) -> list:
 
 def airport(trip: Trip, city: str, code: str, full: str = "") -> tuple[str, int, str]:
     """How the airport is reached: the mode, minutes and cost. full: its name."""
+    code = code or trip.airports.get(name(city).lower(), "").split(",")[0]
     _, public, taxi, minutes = AIRPORTS.get(code, OTHER)
     listed = trip.hotel(city).get("airports") or {}
     ways = listed.get(full) or ({} if full else next(iter(listed.values()), {}))  # not another airport's
     cab = trip.cab or trip.level < 1
     if code not in AIRPORTS and ways:  # nobody spends 45 minutes more on the bus with luggage
         cab = cab or not ways.get("public") or ways["public"] > ways["taxi"] + 45
-    usd = taxi * trip.level * -(-trip.adults // 4) if cab else public * trip.level * trip.adults
     if code not in AIRPORTS:  # the hotel listing can name another airport than the flight's
         usual = trip.airport_ride if code and trip.cities and city == trip.cities[-1] else 0
         minutes = ways.get("taxi" if cab else "public") or usual or minutes
+        if cab and ways:  # by its length, as an airport can be next to the town
+            taxi = min(120, max(5, 2 + (minutes - 5) / 1.7))
+        public, taxi = public * trip.level, taxi * trip.level  # the known fares are those of the country
+    usd = taxi * -(-trip.adults // 4) if cab else public * trip.adults
     return "Taxi" if cab else "Public transport", minutes, trip.money(usd)
 
 
@@ -577,12 +589,22 @@ def nights(trip: Trip) -> list:
     return [*listed, listed[-1]][: trip.days]
 
 
-def sunset(latitude: float, day: date) -> int:
-    """Minutes after midnight, to the half hour before. Many places are an hour
-    later by the clock, so it is early rather than late."""
+def noon(city: str, longitude: float, day: date) -> int | None:
+    """When the sun is highest, by the clock there. None if the country has
+    several time zones."""
+    zone = find_zone(city, None)
+    if not zone:
+        return None
+    ahead = datetime(day.year, day.month, day.day, 12, tzinfo=ZoneInfo(zone)).utcoffset()
+    return round(12 * 60 + ahead.total_seconds() / 60 - 4 * longitude)
+
+
+def sunset(latitude: float, day: date, noon: int = 12 * 60) -> int:
+    """Minutes after midnight, to the quarter before. Without a known noon it
+    is early rather than late, as many places are an hour later by the clock."""
     tilt = radians(-23.4) * sin(radians(360 / 365 * (day.timetuple().tm_yday + 101)))
     half = degrees(acos(max(-1, min(1, -tan(radians(latitude)) * tan(tilt))))) * 4
-    return int(12 * 60 + half) // 30 * 30
+    return int(noon + half) // 15 * 15
 
 
 def settle(day: Day, arrive: int) -> int:
@@ -689,7 +711,7 @@ def schedule(state: dict, places: list, start: date | None) -> tuple[str, dict]:
                 free = settle(day, arrive)
                 day.lunch = arrive > 14 * 60
         elif late is not None:
-            out = (trip.flight or {}).get("out") or {}
+            out = (trip.flight or {}).get("out") or {} if number_ == 2 else {}  # else a flight between two stops
             mode, minutes, cost = airport(trip, city, out.get("to", ""), out.get("to_name", ""))
             arrive = day.add(late + 45, f"{mode} from the airport to the city", cost) + minutes
             free = settle(day, arrive)
@@ -715,15 +737,21 @@ def schedule(state: dict, places: list, start: date | None) -> tuple[str, dict]:
                     free = settle(day, free + minutes)
                 else:
                     mode, minutes, cost = airport(trip, before, "")
-                    departs = max(free + minutes + 180, 13 * 60)
-                    # shortcut: lands the same day. A long flight east, such as Paris to Singapore, needs a night in the air.
-                    day.add(departs - 180 - minutes, f"{mode} to the airport", cost)
+                    early = 120 if before.rpartition(",")[2] == city.rpartition(",")[2] else 180
+                    departs = max(free + minutes + early, 13 * 60)
+                    there = day.add(departs - early - minutes, f"{mode} to the airport", cost) + minutes
+                    day.add(min(max(there + 15, 12 * 60), departs - 45), "Lunch at the airport", trip.meal("lunch"))
                     lands = max(0, departs + hours + ahead)
-                    day.add(departs, f"Flight: {name(before)} to {name(city)}, lands at {clock(min(lands, 1439))} local time", trip.money(usd))
-                    mode, minutes, cost = airport(trip, city, "")
-                    arrive = day.add(lands + 45, f"{mode} from the airport to the city", cost) + minutes
-                    free = settle(day, arrive)
+                    # shortcut: a night in the air needs a day more in that city, else it is cut off at midnight.
+                    over = lands >= 24 * 60 and number_ + 1 < total and stay[number_] == city
+                    day.add(departs, f"Flight: {name(before)} to {name(city)}, lands at {clock(lands % (24 * 60) if over else min(lands, 1439))}{' next day' if over else ''} local time", trip.money(usd))
                     day.lunch = True
+                    if over:
+                        late, sights, night = lands - 24 * 60, False, None
+                    else:
+                        mode, minutes, cost = airport(trip, city, "")
+                        arrive = day.add(lands + 45, f"{mode} from the airport to the city", cost) + minutes
+                        free = settle(day, arrive)
 
         tour = next((p for p in left if p["kind"] == "safari" and p["city"] == city), None)
         here = [p for p in here if p["kind"] != "safari"]
@@ -800,14 +828,16 @@ def build(state: dict, places: list) -> tuple[str, dict]:
             first <= start + timedelta(days=(state.get("days") or 5) - 1) and start <= last and re.search(pattern, p["name"], re.I)
             for pattern, (first, last) in SHUT.items()
         )]
-    if start and start.month in (11, 12, 1, 2, 3, 4):  # outdoor pools are shut
-        places = [p for p in places if not (p["at"][0] > 30 and re.search(r"(?i)\b(?:water ?park|aqua ?park)\b", p["name"]))]
+    if start:  # outdoor pools are shut in the cold months, north and south
+        cold = lambda latitude: latitude > 30 and start.month in (11, 12, 1, 2, 3, 4) or latitude < -30 and 5 <= start.month <= 10
+        places = [p for p in places if not (cold(p["at"][0]) and re.search(r"(?i)\b(?:water ?park|aqua ?park)\b", p["name"]))]
     for place in places:
+        high = noon(place["city"], place["at"][1], start) if start else None
+        dark = sunset(place["at"][0], start, high or 12 * 60) if start else 0
         if start and re.search(r"(?i)\bsunset\b", place["name"]):
-            dark = sunset(place["at"][0], start)
             place["opens"], place["closes"] = dark - 60, dark + 60
-        if start and place["kind"] in ("park", "beach") and abs(place["at"][0]) > 30:
-            place["closes"] = min(place["closes"], sunset(place["at"][0], start))
+        if start and place["kind"] in ("park", "beach") and (high or abs(place["at"][0]) > 30):
+            place["closes"] = min(place["closes"], dark)
         for pattern, open_on in SPECIAL_DAYS.items():
             if re.search(pattern, place["name"], re.I):
                 place["closed"] = sorted(set(range(7)) - open_on)
@@ -822,7 +852,8 @@ def build(state: dict, places: list) -> tuple[str, dict]:
         place.update(CORRECTED.get(place["name"], {}))
         for pattern, hours in HOURS.items():
             if re.search(pattern, place["name"], re.I):
-                place.update(hours)
+                closes = hours.get("closes")
+                place.update(hours | ({"closes": closes[(start or date.today()).month - 1]} if isinstance(closes, list) else {}))
     state = state | {"live_hotels": near_sights(state.get("live_hotels") or [], places)}
     stay_in = set()  # towns that no day trip could reach
     for _ in range(6):

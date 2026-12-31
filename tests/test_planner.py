@@ -292,7 +292,7 @@ def test_the_hours_and_closed_days_the_ai_states_are_kept():
     ("Tsukiji Outer Market", {"closes": 14 * 60, "closed": [6]}),
     ("Kyoto Railway Museum", {"closed": [2]}),
     ("teamLab Planets", {"usd": 25}),
-    ("Meiji Jingu Shrine", {"closes": 16 * 60 + 20}),
+    ("Meiji Jingu Shrine", {"closes": 17 * 60 + 20}),
     ("Shinjuku Gyoen National Garden", {"closes": 16 * 60 + 30, "closed": [0]}),
 ])
 def test_known_hours_are_applied(name, fields):
@@ -624,3 +624,68 @@ def test_the_nights_are_near_the_sights_not_at_a_far_airport():
     state = trip(0)[1] | {"cities": ["Dubai,AE"], "days": 3, "live_hotels": [far, near], "live_flight": None, "land": None}
     plan = planner.build(state, planner.read(json.dumps({"places": listed}), ["Dubai,AE"]))[0]
     assert "Creek Hotel" in plan and "Al Maktoum" not in plan
+
+
+# ---------- Later fixes, for other places than the one they came from ----------
+
+
+def test_the_airport_taxi_costs_what_it_does_in_that_country():
+    hotels = [{"city": c, "name": "Inn", "rate": 1, "airports": {f"{c} Airport": {"taxi": t, "public": 0}}} for c, t in (("Bangkok", 45), ("Chiang Mai", 13))]
+    state = trip(0)[1] | {"cities": ["Bangkok,TH", "Chiang Mai,TH"], "live_hotels": hotels, "airports": {"bangkok": "BKK,DMK"}, "adults": 1}
+    ride = lambda city, code: planner.airport(planner.Trip(state), city, code)
+    assert ride("Bangkok,TH", "BKK")[2] == ride("Bangkok,TH", "")[2] == str(13 * 88)  # not cut twice for a cheap country
+    assert ride("Chiang Mai,TH", "CNX") == ("Taxi", 13, "236")
+
+
+def test_a_flight_between_two_stops_leaves_time_for_lunch():
+    cities, spots = ["Bangkok,TH", "Phuket,TH"], [[13.75, 100.5], [7.89, 98.3]]
+    plan = tour(cities, spots, [way("Bangkok", "Phuket", "flight", 80, 60)])[1]
+    day = next(d for d in plan.split("**Day ") if "Bangkok → Phuket" in d)
+    assert day.index("to the airport") < day.index("Lunch at the airport") < day.index("Flight: Bangkok")
+
+
+@pytest.mark.parametrize("city, at, day, earliest, latest", [
+    ("Phuket,TH", [7.8, 98.3], date(2027, 1, 30), 1080, 1115), ("Paris,FR", [48.86, 2.35], date(2027, 6, 20), 1290, 1320),
+    ("Tokyo,JP", [35.68, 139.76], date(2027, 1, 29), 1000, 1030), ("Goa,IN", [15.5, 73.8], date(2027, 1, 5), 1065, 1100),
+])
+def test_sunset_by_the_clock_of_the_place(city, at, day, earliest, latest):
+    assert earliest <= planner.sunset(at[0], day, planner.noon(city, at[1], day)) <= latest
+
+
+@pytest.mark.parametrize("month, inside", [("01", True), ("07", False)])
+def test_a_water_park_in_the_south_is_shut_in_its_own_winter(month, inside):
+    listed = [{"name": "Adventure Water Park", "city": "Sydney", "kind": "activity", "lat": -33.8, "lon": 151.0}]
+    state = trip(0)[1] | {"cities": ["Sydney,AU"], "days": 3, "live_hotels": [], "start_date": f"2027-{month}-10"}
+    assert ("Water Park" in planner.build(state, planner.read(json.dumps({"places": listed}), ["Sydney,AU"]))[0]) == inside
+
+
+@pytest.mark.parametrize("start, closes", [("2027-01-10", 980), ("2027-06-10", 1110)])
+def test_known_closing_times_follow_the_month(start, closes):
+    places = planner.read(json.dumps({"places": [{"name": "Meiji Jingu", "city": "Tokyo", "lat": 35.68, "lon": 139.7}]}), ["Tokyo,JP"])
+    planner.build(trip(0)[1] | {"cities": ["Tokyo,JP"], "days": 3, "live_hotels": [], "live_flight": None, "start_date": start}, places)
+    assert places[0]["closes"] == closes
+
+
+def test_a_swap_does_not_put_a_new_place_in_tokyo():
+    text = planner.edit_prompt("swap A for B", [{"name": "A", "city": "Phuket,TH"}], ["Phuket,TH"])
+    assert "139." not in text and "35.6" not in text
+
+
+def test_two_cities_swap_in_any_country_and_the_new_way_is_known():
+    cities = ["Bangkok,TH", "Phuket,TH", "Chiang Mai,TH", "Krabi,TH"]
+    assert planner.reorder("swap the order of Phuket and Chiang Mai", cities) == [cities[0], cities[2], cities[1], cities[3]]
+    assert "Bangkok to Krabi" in planner.prompt("trip", 9, cities, "")
+
+
+def test_the_tips_teach_no_language():
+    from musafir.agent import summary_prompt
+
+    assert "phrases of a language" in summary_prompt("Thailand", "", "")
+
+
+def test_a_long_flight_between_two_stops_spends_the_night_in_the_air():
+    cities, spots = ["Paris,FR", "Singapore,SG"], [[48.86, 2.35], [1.3, 103.85]]
+    plan = tour(cities, spots, [way("Paris", "Singapore", "flight", 780, 500)], days=9, arrivals=cities, changes=[-270, 150])[1]
+    assert "Flight: Paris to Singapore, lands at 09:00 next day local time" in plan
+    day = next(d for d in plan.split("**Day ") if "Paris → Singapore" in d)
+    assert "Hotel night" not in day and "Dinner" not in day

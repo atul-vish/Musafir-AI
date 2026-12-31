@@ -2684,3 +2684,27 @@ def test_swapping_two_cities_changes_their_order_and_keeps_their_sights(replies,
     text = state["itinerary"]
     assert 0 < text.find("Louvre Abu Dhabi") < text.find("Burj Khalifa")
     assert "could not make" not in text
+
+
+def test_place_and_city_swaps_on_a_trip_through_thailand(replies, monkeypatch):
+    from musafir import agent
+
+    monkeypatch.setattr(agent, "NEW_PLANNER", True)
+    monkeypatch.delenv("GEOAPIFY_API_KEY", raising=False)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    place = lambda name, city, lat, lon: {"name": name, "city": city, "lat": lat, "lon": lon}
+    replies["JSON"][:] = ['{"request": "7 days in Thailand", "city": "Bangkok,TH", "days": 7, "cities": ["Bangkok,TH", "Phuket,TH", "Chiang Mai,TH"]}']
+    ride = lambda a, b, minutes: {"from": a, "to": b, "by": "flight", "minutes": minutes, "usd": 60}
+    listed = {"places": [
+        place("Grand Palace", "Bangkok", 13.75, 100.49), place("Karon Viewpoint", "Phuket", 7.80, 98.30),
+        place("Phuket Old Town", "Phuket", 7.88, 98.39), place("Wat Chedi Luang", "Chiang Mai", 18.787, 98.987),
+    ], "rides": [ride("Bangkok", "Phuket", 80), ride("Phuket", "Chiang Mai", 120), ride("Bangkok", "Chiang Mai", 75)]}
+    replies["day-by-day"][:] = [
+        json.dumps(listed), json.dumps({"remove": ["Karon Viewpoint"], "add": [place("Promthep Cape", "Phuket", 7.76, 98.30)]}), "{}",
+    ]
+    state = plan("Plan a 7 days Thailand trip", "swap Karon Viewpoint for Promthep Cape", "swap Phuket and Chiang Mai")
+    text = state["itinerary"]
+    assert state["cities"] == ["Bangkok,TH", "Chiang Mai,TH", "Phuket,TH"]
+    assert "Flight: Bangkok to Chiang Mai" in text and "Flight: Chiang Mai to Phuket" in text
+    assert "Karon Viewpoint" not in text and 0 < text.find("Wat Chedi Luang") < text.find("Promthep Cape")
+    assert "could not make" not in text and "did not fit" not in text and "Not final" not in text
