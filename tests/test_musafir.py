@@ -2675,11 +2675,12 @@ def test_swapping_two_cities_changes_their_order_and_keeps_their_sights(replies,
     monkeypatch.delenv("GEOAPIFY_API_KEY", raising=False)
     monkeypatch.delenv("DATABASE_URL", raising=False)
     place = lambda name, city, lat, lon: {"name": name, "city": city, "lat": lat, "lon": lon}
-    replies["JSON"][:] = ['{"request": "5 days in Dubai and Abu Dhabi", "city": "Dubai,AE", "days": 5, "cities": ["Dubai,AE", "Abu Dhabi,AE"]}']
+    replies["JSON"][:] = ['{"request": "5 days in Dubai and Abu Dhabi", "city": "Dubai,AE", "days": 5, "cities": ["Dubai,AE", "Abu Dhabi,AE"], "airport_ride": 50}']
     listed = json.dumps({"places": [place("Burj Khalifa", "Dubai", 25.197, 55.274), place("Louvre Abu Dhabi", "Abu Dhabi", 24.534, 54.398)]})
     replies["day-by-day"][:] = [listed, json.dumps({"remove": ["Louvre Abu Dhabi"]})]
     state = plan("5 days in Dubai and Abu Dhabi", "swap Dubai with Abu Dhabi.")
     assert state["cities"] == ["Abu Dhabi,AE", "Dubai,AE"]
+    assert not state["airport_ride"]  # it was the ride from the old last city
     text = state["itinerary"]
     assert 0 < text.find("Louvre Abu Dhabi") < text.find("Burj Khalifa")
     assert "could not make" not in text

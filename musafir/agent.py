@@ -399,7 +399,8 @@ async def read_trip(ctx: Context, node_input: str, user_message: str) -> str:
     if kept:  # only the places change, so the trip is the one already read
         found = tuple(before[:3])
     if order and kept:
-        found = ({**found[0], "cities": order}, *found[1:])
+        moved = {"airport_ride": 0} if order[-1] != found[0]["cities"][-1] else {}  # the old last city's
+        found = ({**found[0], "cities": order, **moved}, *found[1:])
     ctx.state["reordered"] = bool(order and kept)
     ctx.state["kept_places"] = kept
     ctx.state["change"] = change if kept else ""
