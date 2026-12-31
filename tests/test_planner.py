@@ -332,3 +332,15 @@ def test_a_park_is_not_visited_after_dark_in_winter():
 def test_an_information_centre_is_not_a_sight():
     listed = [{"name": "Asakusa Culture and Tourist Information Center", "city": "Tokyo", "lat": 35.7, "lon": 139.8}]
     assert planner.read(json.dumps({"places": listed}), ["Tokyo,JP"]) == []
+
+
+def test_the_national_museum_is_not_visited_on_a_monday():
+    plan = tokyo([("Tokyo National Museum", "museum")], "31 Jan 2027")  # day 2 is Monday 1 February
+    day = next(d for d in re.split(r"\*\*Day ", plan) if d.startswith("2 "))
+    assert "Visit Tokyo National Museum" not in day and "Visit Tokyo National Museum" in plan
+
+
+def test_a_ride_across_town_allows_for_changes():
+    state = trip(0)[1] | {"cities": ["Kyoto,JP"], "live_hotels": [], "road": None, "user_message": "", "trip_request": ""}
+    row, minutes, _ = planner.ride(planner.Trip(state), [34.967, 135.773], [35.039, 135.729], "to Kinkaku-ji")
+    assert row.startswith("Public transport") and minutes >= 45

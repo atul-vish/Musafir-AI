@@ -55,6 +55,7 @@ SPECIAL_DAYS = {r"anjuna flea": {2}, r"arpora.*market|market.*arpora": {5}, r"ch
 
 # Hours the map and the AI often get wrong.
 HOURS = {
+    r"tokyo national museum": {"closed": [0]},
     r"tsukiji.*market": {"closes": 14 * 60, "closed": [6]},
     r"meiji (?:jingu|shrine)": {"closes": 16 * 60 + 20},  # January; a little later from February
     r"shinjuku gyoen": {"opens": 9 * 60, "closes": 16 * 60 + 30, "closed": [0]},
@@ -217,6 +218,8 @@ def ride(trip: Trip, a: list, b: list, to: str) -> tuple[str, int, str]:
     cost = trip.money(usd)
     if trip.road and km > 1 and trip.road.get("own"):
         mode, minutes, cost = "Drive", travel(km, trip.level, trip.adults, True)[1], trip.cost(max(km, 3) * trip.road["rate"])
+    if mode == "Public transport" and km > 5:
+        minutes += 10  # walking to the stop and changing
     far = f" (about {km:.0f} km)" if km > 15 else ""
     row = f"Walk {to}" if mode == "Walk" else f"{mode} {to}{far}"
     return row, max(5, minutes), cost
