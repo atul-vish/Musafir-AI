@@ -635,9 +635,14 @@ def weather(state: dict, days: int):
 SIGHTS = r"museum|galler(?:y|ies)|fort|palace|temple|shrine|beach|market|bazaar|souk|zoo|aquarium|safari|waterfall|falls|vineyard|cruise|monaster(?:y|ies)|lake|castle"
 
 
-def check_summary(summary: str, itinerary: str) -> str:
-    """R16: the summary without the sentences that name a sight the plan does not have."""
-    shown = words(itinerary)
+# The plan itself says when to leave for the airport, so no tip may say another time.
+AIRPORT_TIP = re.compile(r"(?i)\bairport\b.*\bhours?\b|\bhours?\b.*\b(?:airport|flight|departure)\b")
+
+
+def check_summary(summary: str, itinerary: str, kinds_seen: str = "") -> str:
+    """R16: the summary without the sentences that name a sight the plan does not have.
+    kinds_seen: what the places are, where their names do not say it."""
+    shown = words(f"{itinerary} {kinds_seen}")
 
     def missing(sentence: str) -> bool:
         kinds = {re.sub(r"(?:ies|y)$", "", kind.lower()) for kind in re.findall(rf"(?i)\b({SIGHTS})s?\b", sentence)}
@@ -645,13 +650,21 @@ def check_summary(summary: str, itinerary: str) -> str:
 
     lines = []
     for line in summary.split("\n"):
+        if AIRPORT_TIP.search(line) and re.match(r"\s*(?:[-*•]|\d+[.)])\s", line):
+            continue
         label = re.match(r"\W*\*\*[^*]+\*\*:?\s*|\W*", line)[0]
         sentences = [s for s in re.split(r"(?<=[.!?]) +(?=\S)", line[len(label) :]) if s.strip()]
         kept = [s for s in sentences if not missing(s)]
         if sentences and not kept:
             if len(sentences) == 1 and re.match(r"\s*(?:[-*•]|\d+[.)])\s", line):
                 continue  # one tip less
-            kept = [f"Your days: {'; '.join(day.title for day in read_days(itinerary) if day.title)}."]
+            towns = dict.fromkeys(
+                town.strip()
+                for day in read_days(itinerary) if day.title
+                for town in day.title.split(" – ")[0].split("→")
+            )
+            *first, last = towns or ["the places below"]
+            kept = [f"A trip to {', '.join(first)} and {last}." if first else f"A trip to {last}."]
         lines.append(label + " ".join(kept) if sentences else line)
     return "\n".join(lines)
 

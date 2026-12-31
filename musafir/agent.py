@@ -1245,7 +1245,7 @@ Strict rules: do not include flight info, hotel info, a budget table, a
 checklist, or the day-by-day itinerary — those are added separately by
 the app. Do not mention the budget or whether the trip fits it, because the
 app states that. Do not recommend rail or travel passes, because the plan pays
-for single tickets. Total output under 120 words.
+for single tickets. Do not say how early to be at the airport. Total output under 120 words.
 """
 
 
@@ -1276,7 +1276,8 @@ def assemble_plan(
     currency: str,
 ) -> str:
     """Join the finished sections as they are, so nothing is written twice."""
-    node_input = check_summary(drop_pass_advice(node_input, bool(road and road["own"])), itinerary)
+    kinds = " ".join(p["kind"] for p in ctx.state.get("candidates") or [] if p["name"] in itinerary)
+    node_input = check_summary(drop_pass_advice(node_input, bool(road and road["own"])), itinerary, kinds)
     # The rewritten request can drop the budget, so look at the message too.
     stated = user_message if read_budget(user_message) else trip_request
     budget, fits = check_budget(stated, itinerary)

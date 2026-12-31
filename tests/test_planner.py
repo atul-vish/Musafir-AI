@@ -344,3 +344,32 @@ def test_a_ride_across_town_allows_for_changes():
     state = trip(0)[1] | {"cities": ["Kyoto,JP"], "live_hotels": [], "road": None, "user_message": "", "trip_request": ""}
     row, minutes, _ = planner.ride(planner.Trip(state), [34.967, 135.773], [35.039, 135.729], "to Kinkaku-ji")
     assert row.startswith("Public transport") and minutes >= 45
+
+
+SUMMARY = """**Trip Summary**
+A week in Japan among historic temples.
+
+**Final Recommendations**
+- Carry cash.
+- Arrive at the airport 2 hours early to clear security."""
+PLAN = "**Day 1 – Tokyo – Arrival**\n**Day 2 – Tokyo → Kyoto – Sights**\n| 09:00 | Visit Kinkaku-ji | Free |\n"
+
+
+def test_a_temple_known_by_its_name_keeps_the_sentence_about_temples():
+    from musafir.checker import check_summary
+
+    assert "historic temples" in check_summary(SUMMARY, PLAN, "temple")
+
+
+def test_a_summary_with_nothing_left_names_the_cities():
+    from musafir.checker import check_summary
+
+    text = check_summary(SUMMARY, PLAN)
+    assert "A trip to Tokyo and Kyoto." in text and "Your days" not in text
+
+
+def test_no_tip_says_when_to_be_at_the_airport():
+    from musafir.checker import check_summary
+
+    text = check_summary(SUMMARY, PLAN, "temple")
+    assert "airport" not in text and "Carry cash." in text

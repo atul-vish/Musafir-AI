@@ -232,7 +232,7 @@ def test_summary_may_only_name_what_the_plan_has():
     text = "Two days of towers. You will also tour the art galleries and Hatta Fort.\n\n- Pack light."
     assert check_summary(text, PLAN) == "Two days of towers.\n\n- Pack light."
     assert check_summary("**Trip Summary**\nTour the galleries.", PLAN) == (
-        "**Trip Summary**\nYour days: Dubai – Arrival; Dubai – Towers; Dubai – Departure."
+        "**Trip Summary**\nA trip to Dubai."
     )
     assert check_summary("See the Dubai Museum.", PLAN) == "See the Dubai Museum."
 
