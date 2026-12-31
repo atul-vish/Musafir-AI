@@ -1378,7 +1378,8 @@ Strict rules: do not include flight info, hotel info, a budget table, a
 checklist, or the day-by-day itinerary — those are added separately by
 the app. Do not mention the budget or whether the trip fits it, because the
 app states that. Do not recommend rail or travel passes, because the plan pays
-for single tickets. Do not say how early to be at the airport.
+for single tickets. Do not say how early to be at the airport,
+or when to arrive or fly, because the flights are already chosen.
 Do not teach words or phrases of a language, because they are often wrong. Total output under 120 words.
 """
 

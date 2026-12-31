@@ -639,6 +639,10 @@ SIGHTS = r"museum|galler(?:y|ies)|fort|palace|temple|shrine|beach|market|bazaar|
 AIRPORT_TIP = re.compile(r"(?i)\bairport\b.*\bhours?\b|\bhours?\b.*\b(?:airport|flight|departure)\b")
 
 
+# The flights are chosen, so a tip cannot say when to arrive.
+ARRIVAL_TIP = re.compile(r"(?i)\b(?:arriv\w+|land(?:ing)?|fly(?:ing)? in)\b(?: early)?(?: in the)? (?:morning|afternoon|evening)\b|\b(?:morning|evening) (?:arrival|flight)\b")
+
+
 def check_summary(summary: str, itinerary: str, kinds_seen: str = "") -> str:
     """R16: the summary without the sentences that name a sight the plan does not have.
     kinds_seen: what the places are, where their names do not say it."""
@@ -654,7 +658,7 @@ def check_summary(summary: str, itinerary: str, kinds_seen: str = "") -> str:
     tips = False
     for line in summary.split("\n"):
         tips = tips or "recommendation" in line.lower()
-        if AIRPORT_TIP.search(line) and re.match(r"\s*(?:[-*•]|\d+[.)])\s", line):
+        if (AIRPORT_TIP.search(line) or ARRIVAL_TIP.search(line)) and re.match(r"\s*(?:[-*•]|\d+[.)])\s", line):
             continue
         label = re.match(r"\W*\*\*[^*]+\*\*:?\s*|\W*", line)[0]
         sentences = [s for s in re.split(r"(?<=[.!?]) +(?=\S)", line[len(label) :]) if s.strip()]
@@ -664,7 +668,7 @@ def check_summary(summary: str, itinerary: str, kinds_seen: str = "") -> str:
             for day in read_days(itinerary) if day.title
             for town in day.title.split(" – ")[0].split("→")
         )]
-        lost = len(towns) > 1 and len(kept) < len(sentences) and not tips and any(town not in " ".join(kept) for town in towns)
+        lost = not tips and sentences and sentences[0] not in kept  # the opening is gone
         if sentences and (not kept or lost):
             if not kept and len(sentences) == 1 and re.match(r"\s*(?:[-*•]|\d+[.)])\s", line):
                 continue  # one tip less

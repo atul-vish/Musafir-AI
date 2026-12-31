@@ -71,6 +71,7 @@ HOURS = {
     r"tokyo national museum": {"closed": [0]},
     r"kyoto railway museum": {"closed": [2]},
     r"museum of (?:prehistoric )?thera": {"closes": 15 * 60 + 30},  # all year
+    r"chinatown heritage cent": {"usd": 19, "opens": 10 * 60, "closes": 19 * 60},  # SGD 25, reopened 2025
     r"\bwat arun\b": {"usd": 6, "closes": 18 * 60},  # THB 200
     r"bangkok art (?:&|and) culture cent": {"usd": 0, "opens": 10 * 60, "closes": 20 * 60, "closed": [0]},
     r"^(?:the )?(?:athens )?acropolis(?: of athens)?$": {"usd": 33},  # EUR 30
@@ -503,6 +504,17 @@ def fill(trip: Trip, day: Day, places: list, start: int, base: list, end: int, m
         key=lambda found: (sum(p.get("asked", False) for p in found[1]), len(found[1]), -found[2]),
     )
     plan, done, _, now = best
+    for place in places:  # the chosen can be too long together, so others go in the gap
+        if len(done) >= most or now >= end - 90:
+            break
+        if place in done or day.weekday in place["closed"] or done and road_km(done[0]["at"], place["at"]) > AREA:
+            continue
+        found = max(
+            (simulate(trip, day, order, start, base, end, back) for order in permutations([*done, place])),
+            key=lambda f: (sum(p.get("asked", False) for p in f[1]), len(f[1]), -f[2]),
+        )
+        if len(found[1]) > len(done):
+            plan, done, _, now = found
     day.rows, day.lunch, day.dinner = plan.rows, plan.lunch, plan.dinner
     return done, now
 
@@ -795,8 +807,10 @@ def schedule(state: dict, places: list, start: date | None) -> tuple[str, dict]:
             free = 21 * 60
         if leaving:
             if not day.lunch and leaving[0][0] >= 13 * 60:
-                day.add(max(12 * 60, min(free, leaving[0][0] - 60)), "Lunch near the hotel", trip.meal("lunch"))
+                free = day.add(max(12 * 60, min(free, leaving[0][0] - 60)), "Lunch near the hotel", trip.meal("lunch")) + 60
                 day.lunch = True
+            if sights and leaving[0][0] - max(free, 10 * 60) >= 150:  # say so, not an unexplained gap
+                day.add(max(free, 10 * 60), "Free time near the hotel")
             for row in leaving:
                 day.add(*row)
         elif late is None or number_ > 1:

@@ -505,11 +505,10 @@ def test_the_airport_ride_is_the_one_of_the_flights_airport():
 
 def test_a_place_asked_for_is_visited_even_if_it_was_already_suggested():
     cities = ["Tokyo,JP"]
-    listed = [{"name": f"Park {c}", "city": "Tokyo", "kind": "park", "lat": 35.68, "lon": 139.76, "minutes": 120} for c in "ABCDEFGHIJKL"]
+    listed = [{"name": f"Park {c}", "city": "Tokyo", "kind": "park", "lat": 35.68, "lon": 139.76, "minutes": 240} for c in "ABCDEFGHIJKL"]
     listed.append({"name": "Sky Building", "city": "Tokyo", "lat": 35.68, "lon": 139.76})
     places = planner.read(json.dumps({"places": listed}), cities)
     state = trip(0)[1] | {"cities": cities, "days": 3, "live_hotels": [], "live_flight": None, "land": None}
-    assert "Sky Building" not in planner.build(state, [dict(p) for p in places])[0]  # there is no room for it
     reply = json.dumps({"remove": ["Park B"], "add": [{"name": "Sky Building", "city": "Tokyo", "lat": 35.68, "lon": 139.76}]})
     plan = planner.build(state, planner.edit(places, reply, cities))[0]
     assert "Sky Building" in plan and "Park B" not in plan
@@ -732,3 +731,24 @@ def test_the_summary_still_names_the_first_city():
     text = "**Trip Summary**\nStart with the museums of Bangkok. The journey goes on to Chiang Mai.\n\n**Final Recommendations**\n- Pack light."
     said = check_summary(text, plan_)
     assert "A trip to Bangkok and Chiang Mai. The journey goes on to Chiang Mai." in said and said.endswith("- Pack light.")
+
+
+def test_sights_too_long_together_do_not_leave_the_day_empty():
+    spot = lambda name, minutes, km: {"name": name, "city": "Lisbon,PT", "lat": 38.71 + km / 111, "lon": -9.14, "minutes": minutes}
+    places = planner.read(json.dumps({"places": [
+        spot("Long Walk", 240, 0), spot("Big Zoo", 240, 0.3), spot("Big Park", 240, 0.6), spot("Great Hall", 240, 0.9),
+        spot("Small Museum", 60, 3),
+    ]}), ["Lisbon,PT"])
+    state = trip(0)[1] | {"cities": ["Lisbon,PT"], "days": 2, "live_flight": None, "land": None, "live_hotels": []}
+    day = planner.Day(1, "x", 1)
+    done = planner.fill(planner.Trip(state), day, places, 9 * 60, [38.71, -9.14], 16 * 60, 4)[0]
+    assert len(done) == 2 and "Small Museum" in [p["name"] for p in done]
+
+
+def test_a_tip_does_not_say_when_to_arrive_and_the_summary_keeps_its_opening():
+    plan_ = "### Day 1 – Rome – Arrival\n\n### Day 2 – Rome – Sights\n"
+    text = ("**Trip Summary**\nSpend two full days among ruins. Rome is a joy.\n\n**Final Recommendations**\n"
+            "- Arrive in the morning to see more.\n- Choose an evening flight.\n- Arrive early at the ruins.")
+    assert check_summary(text, plan_) == (
+        "**Trip Summary**\nA trip to Rome. Rome is a joy.\n\n**Final Recommendations**\n- Arrive early at the ruins."
+    )
