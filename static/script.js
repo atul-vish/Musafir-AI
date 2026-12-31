@@ -168,6 +168,8 @@ async function sendMessage() {
         } else {
             document.getElementById("resultSection").classList.add("hidden");
         }
+        // Last, so that bringing the old plan back does not scroll past it.
+        document.getElementById("errorBox").scrollIntoView({ behavior: "smooth", block: "center" });
     } finally {
         setLoading(false);
     }
