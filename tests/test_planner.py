@@ -394,6 +394,8 @@ def test_a_swap_keeps_every_other_place_where_it_was():
     assert [p["name"] for p in planner.edit(places, '{"remove": ["Nijo Castle"]}', cities)] == ["Senso-ji", "Tokyo Skytree"]
     assert planner.edit(places, "sorry", cities) is None
     assert planner.edit(places, '{"remove": ["Eiffel Tower"], "add": []}', cities) is None
+    swapped = planner.edit(places, reply, cities)
+    assert planner.edit(swapped, '{"remove": ["Eiffel Tower"], "add": []}', cities) is None
 
 
 def test_two_places_the_ai_puts_far_apart_are_not_a_short_walk():

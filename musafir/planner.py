@@ -189,7 +189,7 @@ def edit(places: list, reply: str, cities: list) -> list | None:
     # What was asked for is planned before the rest, also when it was already listed.
     wanted = [words_of(p["name"]) for p in added]
     places = [p | {"asked": True} if words_of(p["name"]) in wanted else p for p in places]
-    asked = any(p.get("asked") for p in places)
+    asked = any(words_of(p["name"]) in wanted for p in places)
     added = [p | {"asked": True} for p in added if all(words_of(p["name"]) != words_of(old["name"]) for old in places)]
     result, spare, gone = [], list(added), False
     for place in places:
