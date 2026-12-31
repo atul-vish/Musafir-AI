@@ -391,8 +391,16 @@ async def read_trip(ctx: Context, node_input: str, user_message: str) -> str:
         known = {name_of(c).lower() for c in before[0].get("cities") or []}
         if any(name_of(c).lower() not in known and planner.goes_to(change, name_of(c)) for c in towns or []):
             kept = []  # a new city to go to
+    order = None
+    if NEW_PLANNER and before and previous_trip(ctx.state, change):
+        order = planner.reorder(change, before[0].get("cities") or [])
+    if order:  # the same places, with two cities visited the other way round
+        kept = ctx.state.get("candidates") or []
     if kept:  # only the places change, so the trip is the one already read
         found = tuple(before[:3])
+    if order and kept:
+        found = ({**found[0], "cities": order}, *found[1:])
+    ctx.state["reordered"] = bool(order and kept)
     ctx.state["kept_places"] = kept
     ctx.state["change"] = change if kept else ""
     ctx.state["no_safari"] = bool(kept) and (
@@ -1019,6 +1027,8 @@ async def candidates(ctx: Context, reply: str, trip_request: str, days: int, cit
     """The suggested places, confirmed on the map. Asked for once more if the reply is unusable."""
     ctx.state["not_changed"] = False
     if kept := ctx.state.get("kept_places"):
+        if ctx.state.get("reordered"):  # nothing to add or remove
+            return await facts.confirm([{k: v for k, v in p.items() if k != "day"} for p in kept])
         places = planner.edit(kept, reply, cities, ctx.state.get("change") or "")
         ctx.state["not_changed"] = places is None
         return await facts.confirm(places or kept)

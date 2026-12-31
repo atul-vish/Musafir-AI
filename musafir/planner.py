@@ -159,6 +159,18 @@ def goes_to(change: str, city: str) -> bool:
     return bool(re.search(rf"(?i)\b{re.escape(city)}\b(?=\s*(?:$|[.,;!?]|and\b|too\b|as well\b|instead\b))", change))
 
 
+def reorder(change: str, cities: list) -> list | None:
+    """The cities with two of them exchanged, if the change asks for that."""
+    found = re.search(r"(?i)\b(?:swap|switch|exchange|interchange)\s+(.+?)\s+(?:with|and|for)\s+(.+?)(?:\s+please)?[\s.,!]*$", change)
+    names = [city.split(",")[0].strip().lower() for city in cities]
+    if not found or any(found[i].lower() not in names for i in (1, 2)):
+        return None
+    a, b = (names.index(found[i].lower()) for i in (1, 2))
+    swapped = list(cities)
+    swapped[a], swapped[b] = swapped[b], swapped[a]
+    return swapped
+
+
 def is_edit(message: str) -> bool:
     return bool(EDIT.search(message) and not WIDER.search(message))
 
