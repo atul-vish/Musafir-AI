@@ -370,14 +370,30 @@ async def read_trip(ctx: Context, node_input: str, user_message: str) -> str:
         except Exception as error:
             logger.warning("No second reading: %s", type(error).__name__)
     ctx.state["unread"] = not found
+    before = ctx.state.get("reading")
+    kept = []
+    if NEW_PLANNER and before and planner.is_edit(user_message) and previous_trip(ctx.state, user_message):
+        kept = ctx.state.get("candidates") or []
+        towns = found[0].get("cities") if found else None
+        known = {name_of(c).lower() for c in before[0].get("cities") or []}
+        if any(name_of(c).lower() not in known and name_of(c).lower() in user_message.lower() for c in towns or []):
+            kept = []  # a new city to go to
+    if kept:  # only the places change, so the trip is the one already read
+        found = tuple(before)
+    ctx.state["kept_places"] = kept
+    ctx.state["change"] = user_message if kept else ""
+    ctx.state["no_safari"] = bool(kept) and (
+        ctx.state.get("no_safari", False) or bool(re.search(r"(?i)\b(?:remove|skip|drop|take out)\b.*\bsafari", user_message))
+    )
     trip, request, city = found or ({}, "", "")
     said = f"{previous_trip(ctx.state, user_message)} {user_message}"
-    if said.isascii():  # the words below are English
+    if said.isascii() and not kept:  # the words below are English
         if not SAYS_WHEN.search(said):
             trip["start_date"] = ""
         if not SAYS_WHO.search(said):
             trip["adults"] = 1
     ctx.state["trip_request"] = request or user_message
+    ctx.state["reading"] = [dict(trip), request, city] if found else None
     cities = trip.get("cities")
     cities = [c.strip() for c in cities if isinstance(c, str) and c.strip()][:6] if isinstance(cities, list) else []
     cities = cities or ([city] if city else [])
@@ -810,7 +826,11 @@ def itinerary_prompt(
     land: list | None,
     road: dict | None,
     home: str,
+    change: str = "",
+    kept_places: list | None = None,
 ) -> str:
+    if NEW_PLANNER and kept_places:
+        return planner.edit_prompt(change, kept_places, cities)
     if NEW_PLANNER:
         return planner.prompt(trip_request, days, cities, weather_results, road)
     length = (
@@ -972,6 +992,11 @@ fixer_agent = llm_agent(
 
 async def candidates(ctx: Context, reply: str, trip_request: str, days: int, cities: list) -> list:
     """The suggested places, confirmed on the map. Asked for once more if the reply is unusable."""
+    ctx.state["not_changed"] = False
+    if kept := ctx.state.get("kept_places"):
+        places = planner.edit(kept, reply, cities)
+        ctx.state["not_changed"] = places is None
+        return await facts.confirm(places or kept)
     places = planner.read(reply, cities)
     if not places:
         try:
@@ -1094,6 +1119,13 @@ async def corrected(ctx: Context, review: bool) -> str:
         except Exception:  # never an error page for the visitor
             logger.exception("The new planner failed")
             return "> **⚠ The app could not build this plan.** Please send your request again."
+        if ctx.state.get("not_changed"):
+            itinerary = f"> **⚠ The app could not make that change.** This is your earlier plan.\n\n{itinerary}"
+        elif kept := ctx.state.get("kept_places"):
+            old = {p["name"] for p in kept}
+            left_out = [p["name"] for p in ctx.state["candidates"] if p["name"] not in old and p["name"] not in itinerary]
+            if left_out:
+                itinerary = f"> **⚠ {', '.join(left_out)} did not fit into the days,** so it is not in the plan.\n\n{itinerary}"
         if not ctx.state.get("candidates"):
             itinerary = f"> **⚠ The app could not get places to visit.** Please send your request again.\n\n{itinerary}"
         elif any(p.get("source") == "map" for p in ctx.state["candidates"]):

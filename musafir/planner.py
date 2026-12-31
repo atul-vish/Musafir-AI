@@ -106,6 +106,67 @@ stations or airports, and no whole town or district.
 """
 
 
+# A follow-up that only adds, removes or swaps places.
+EDIT = re.compile(r"(?i)\b(?:swap|replace|remove|skip|drop|add|include|instead of|take out)\b")
+# Words that change more than the places, so the whole trip is planned again.
+WIDER = re.compile(
+    r"(?i)\b(?:plan|days?|nights?|weeks?|budget|cheap\w*|price|cost|under|hotels?|hostel|flights?|fly|train|car|road|adults?"
+    r"|people|persons?|dates?|month|city|cities)\b|[₹$€£¥]|\d{3}"
+)
+
+
+def is_edit(message: str) -> bool:
+    return bool(EDIT.search(message) and not WIDER.search(message))
+
+
+def edit_prompt(message: str, places: list, cities: list) -> str:
+    listed = "; ".join(f"{p['name']} ({p['city'].split(',')[0]})" for p in places)
+    return f"""
+The traveller wants to change the places of their trip. Do not suggest a new trip
+and do not write an itinerary.
+
+Places now: {listed}
+Cities: {", ".join(city.split(",")[0] for city in cities)}
+Change asked for: {message}
+
+Reply with JSON only, naming only what the change asks for:
+{{"remove": ["<a name from the places now>"],
+  "add": [{{"name": "teamLab Planets", "city": "<one of the cities>", "kind": "sight",
+    "minutes": 90, "price_usd": 0, "lat": 35.6491, "lon": 139.7898,
+    "opens": "09:00", "closes": "21:00", "closed": []}}]}}
+
+kind is one of {", ".join(KINDS)}.
+"""
+
+
+def words_of(name: str) -> set:
+    return set(re.findall(r"\w+", name.lower())) - {"the", "visit", "of"}
+
+
+def edit(places: list, reply: str, cities: list) -> list | None:
+    """The places with the change made, each new one where the one it replaces
+    was. None if the reply changes nothing."""
+    try:
+        change = json.loads(re.search(r"\{.*\}", reply or "", re.S)[0])
+        unwanted = [words_of(str(n)) for n in change.get("remove") or []]
+        added = read(json.dumps({"places": change.get("add") or []}), cities)
+    except (TypeError, ValueError, AttributeError):
+        return None
+    added = [p for p in added if all(words_of(p["name"]) != words_of(old["name"]) for old in places)]
+    result, spare, gone = [], list(added), False
+    for place in places:
+        own = words_of(place["name"])
+        if not any(words and (words <= own or own <= words) for words in unwanted):
+            result.append(place)
+            continue
+        gone = True
+        match = next((p for p in spare if p["city"] == place["city"]), None)
+        if match:
+            spare.remove(match)
+            result.append(match)
+    return [*spare, *result] if gone or added else None  # the rest go first, to be fitted in
+
+
 def number(value, default: float = 0) -> float:
     try:
         found = float(value)
@@ -146,7 +207,7 @@ def read(reply: str, cities: list) -> list:
         places.append({
             "name": name, "city": city, "kind": kind, "at": at, "opens": opens, "closes": closes, "closed": closed,
             "minutes": int(min(240, max(30, number(item.get("minutes"), 90)))),
-            "usd": min(MOST.get(kind, 40), max(0, number(item.get("price_usd")))), "source": "estimate",
+            "usd": min(MOST.get(kind, 40), max(0, number(item.get("price_usd")))), "source": "estimate", "said": at,
         })
     return places
 
@@ -211,9 +272,12 @@ class Day:
         return f"**Day {self.number} – {self.title}**\n\n| Time | Activity | Cost ({currency}) |\n|---|---|---|\n{rows}\n"
 
 
-def ride(trip: Trip, a: list, b: list, to: str) -> tuple[str, int, str]:
-    """The row, minutes and cost of going from a to b."""
+def ride(trip: Trip, a: list, b: list, to: str, apart: float = 0) -> tuple[str, int, str]:
+    """The row, minutes and cost of going from a to b. apart: the km between the
+    places as the AI gave them, in case the map found a namesake."""
     km = road_km(a, b)
+    if km <= 1 < apart:
+        km = apart
     mode, minutes, usd = travel(km, trip.level, trip.adults, trip.cab)
     cost = trip.money(usd)
     if trip.road and km > 1 and trip.road.get("own"):
@@ -237,7 +301,8 @@ def simulate(trip: Trip, day: Day, order: tuple, start: int, base: list, end: in
         return plan.add(at, f"{kind.capitalize()} {where}", trip.meal(kind)) + 60
 
     for place in order:
-        row, minutes, cost = ride(trip, here, place["at"], f"to {place['name']}")
+        apart = road_km(done[-1]["said"], place["said"]) if done and "said" in done[-1] and "said" in place else 0
+        row, minutes, cost = ride(trip, here, place["at"], f"to {place['name']}", apart)
         dine = not plan.dinner and bool(done) and now >= DINNER  # before going on
         arrive = now + minutes + (60 if dine else 0)
         begin = max(arrive, place["opens"])
@@ -429,7 +494,7 @@ def schedule(state: dict, places: list, start: date | None) -> tuple[str, dict]:
                 out = max(0, departs - (120 if trip.domestic else 180) - minutes)
                 leaving = [
                     (out, f"{mode} to the airport", cost),
-                    (departs, f"Flight: {name(city)} to {trip.home}", "0" if trip.flight else trip.money(0)),
+                    (departs, f"Flight: {name(city)} to {trip.home}" + (f", from {way['from']}" if way.get("from") else ""), "0" if trip.flight else trip.money(0)),
                 ]
             if leaving:
                 end, day.dinner = leaving[0][0] - 15, True  # no dinner before leaving
@@ -581,7 +646,7 @@ def build(state: dict, places: list) -> tuple[str, dict]:
                 place["closed"] = sorted(set(range(7)) - open_on)
     days = state.get("days") or 5
     for city in state.get("cities") or []:
-        if days >= 3 and DESERT.search(city) and not any(p["city"] == city and p["kind"] == "safari" for p in places):
+        if days >= 3 and not state.get("no_safari") and DESERT.search(city) and not any(p["city"] == city and p["kind"] == "safari" for p in places):
             places = [*places, {
                 "name": "Desert Safari", "city": city, "kind": "safari", "at": centre(Trip(state), city, places),
                 "opens": 15 * 60, "closes": 21 * 60, "closed": [], "minutes": 6 * 60, "usd": SAFARI_PRICE, "source": "estimate",

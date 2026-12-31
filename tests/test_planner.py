@@ -373,3 +373,34 @@ def test_no_tip_says_when_to_be_at_the_airport():
 
     text = check_summary(SUMMARY, PLAN, "temple")
     assert "airport" not in text and "Carry cash." in text
+
+
+@pytest.mark.parametrize("message, expected", [
+    ("swap Tokyo Skytree for teamLab Planets", True), ("please remove the museum", True), ("add Nijo Castle", True),
+    ("add two days", False), ("make it cheaper", False), ("add a better hotel", False), ("go by train instead", False),
+    ("plan a 3 day trip to Goa", False),
+])
+def test_which_follow_ups_only_change_places(message, expected):
+    assert planner.is_edit(message) is expected
+
+
+def test_a_swap_keeps_every_other_place_where_it_was():
+    cities = ["Tokyo,JP", "Kyoto,JP"]
+    listed = [{"name": n, "city": c, "lat": 35.6, "lon": 139.7} for n, c in (("Senso-ji", "Tokyo"), ("Tokyo Skytree", "Tokyo"), ("Nijo Castle", "Kyoto"))]
+    places = planner.read(json.dumps({"places": listed}), cities)
+    reply = json.dumps({"remove": ["Skytree"], "add": [{"name": "teamLab Planets", "city": "Tokyo", "lat": 35.65, "lon": 139.79}]})
+    assert [p["name"] for p in planner.edit(places, reply, cities)] == ["Senso-ji", "teamLab Planets", "Nijo Castle"]
+    assert [p["name"] for p in planner.edit(places, '{"remove": ["Nijo Castle"]}', cities)] == ["Senso-ji", "Tokyo Skytree"]
+    assert planner.edit(places, "sorry", cities) is None
+    assert planner.edit(places, '{"remove": ["Eiffel Tower"], "add": []}', cities) is None
+
+
+def test_two_places_the_ai_puts_far_apart_are_not_a_short_walk():
+    state = trip(0)[1] | {"cities": ["Kyoto,JP"], "live_hotels": [], "road": None, "user_message": "", "trip_request": ""}
+    at = [34.998, 135.779]  # the map found a namesake next door
+    assert planner.ride(planner.Trip(state), at, at, "to Kiyomizu-dera", 4.0)[0].startswith("Public transport")
+    assert planner.ride(planner.Trip(state), at, at, "to Kiyomizu-dera", 0.3)[0].startswith("Walk")
+
+
+def test_the_flight_home_names_its_airport():
+    assert "| Flight: Tokyo to Delhi, from NRT |" in tokyo([("Ueno Park", "park")])

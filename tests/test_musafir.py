@@ -2601,3 +2601,23 @@ def test_a_fault_in_the_new_planner_shows_a_message_not_an_error(replies, monkey
     monkeypatch.setattr(agent, "NEW_PLANNER", True)
     monkeypatch.setattr(planner, "build", broken)
     assert "could not build this plan" in plan("3 days in Dubai")["itinerary"]
+
+
+def test_a_follow_up_about_places_keeps_the_rest_of_the_trip(replies, monkeypatch):
+    from musafir import agent
+
+    monkeypatch.setattr(agent, "NEW_PLANNER", True)
+    monkeypatch.delenv("GEOAPIFY_API_KEY", raising=False)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    place = lambda name, lat: {"name": name, "city": "Dubai", "lat": lat, "lon": 55.27}
+    replies["JSON"][:] = [  # the second reading loses the length of the trip
+        '{"request": "4 day Dubai trip", "city": "Dubai,AE", "days": 4}',
+        '{"request": "trip with Dubai Frame", "city": "Abu Dhabi,AE", "days": 2}',
+    ]
+    replies["day-by-day"][:] = [
+        json.dumps({"places": [place("Burj Khalifa", 25.197), place("Dubai Mall", 25.198)]}),
+        json.dumps({"remove": ["Burj Khalifa"], "add": [place("Dubai Frame", 25.235)]}),
+    ]
+    state = plan("4 days in Dubai", "swap Burj Khalifa for Dubai Frame")
+    assert state["days"] == 4 and state["cities"] == ["Dubai,AE"]
+    assert "Dubai Frame" in state["itinerary"] and "Burj Khalifa" not in state["itinerary"] and "Dubai Mall" in state["itinerary"]
