@@ -155,6 +155,14 @@ async def confirm(places: list) -> list:
         fact = known(key_of(place))
         if not fact:
             return place
-        return place | {"at": fact["at"], "source": "map"} | (fact["hours"] or {})
+        hours = dict(fact["hours"] or {})
+        if hours:  # often without the closing days, so nobody is sent to a door that one of the two calls shut
+            closed = sorted({*hours["closed"], *place.get("closed", [])})
+            hours["closed"] = closed if len(closed) < 7 else hours["closed"]
+            if place.get("told"):
+                opens, closes = max(hours["opens"], place["opens"]), min(hours["closes"], place["closes"])
+                if closes - opens >= place["minutes"]:
+                    hours |= {"opens": opens, "closes": closes}
+        return place | {"at": fact["at"], "source": "map"} | hours
 
     return [confirmed(place) for place in places]

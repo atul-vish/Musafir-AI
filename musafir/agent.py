@@ -830,11 +830,13 @@ def itinerary_prompt(
     home: str,
     change: str = "",
     kept_places: list | None = None,
+    start_date: str = "",
 ) -> str:
+    start = live.trip_dates(start_date, days)[0]
     if NEW_PLANNER and kept_places:
-        return planner.edit_prompt(change, kept_places, cities)
+        return planner.edit_prompt(change, kept_places, cities, start, days)
     if NEW_PLANNER:
-        return planner.prompt(trip_request, days, cities, weather_results, road)
+        return planner.prompt(trip_request, days, cities, weather_results, road, start)
     length = (
         f"\nThe trip is exactly {days} days: write Day 1 to Day {days}, "
         f"with the {'journey' if land else 'flight'} home on Day {days}."
@@ -1000,10 +1002,14 @@ async def candidates(ctx: Context, reply: str, trip_request: str, days: int, cit
         ctx.state["not_changed"] = places is None
         return await facts.confirm(places or kept)
     places = planner.read(reply, cities)
+    ctx.state["rides"] = planner.read_rides(reply)
     if not places:
         try:
-            again = planner.prompt(trip_request, days, cities, "", ctx.state.get("road"))
-            places = planner.read(await ctx.run_node(fixer_agent, node_input=again), cities)
+            start = live.trip_dates(ctx.state.get("start_date"), days)[0]
+            again = planner.prompt(trip_request, days, cities, "", ctx.state.get("road"), start)
+            reply = await ctx.run_node(fixer_agent, node_input=again)
+            places = planner.read(reply, cities)
+            ctx.state["rides"] = planner.read_rides(reply) or ctx.state["rides"]
         except Exception:
             logger.exception("Could not get places")
     return await facts.confirm(places)

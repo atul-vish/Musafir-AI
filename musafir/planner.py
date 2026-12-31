@@ -6,6 +6,7 @@ import json
 import re
 from datetime import date, datetime, timedelta
 from itertools import permutations
+from math import acos, degrees, radians, sin, tan
 from statistics import median
 
 from .checks import label_free
@@ -44,6 +45,11 @@ CORRECTED = {"Al Fahidi Fort Museum": {"kind": "museum", "opens": 10 * 60, "clos
 }
 # Countries whose trains between cities run at about 200 km/h.
 FAST_RAIL = re.compile(r",(?:JP|CN|FR|ES|IT|KR|DE)$")
+# How the AI may say that people travel between two cities: the word in the plan
+# and the most km/h in a straight line, to catch a time that cannot be true.
+BETWEEN = {"train": ("Train", 300), "bus": ("Bus", 100), "ferry": ("Ferry", 80), "car": ("Private car", 100), "flight": ("Flight", 900)}
+UNKNOWN = "Transfer"  # nobody said how
+SLOW_TRAIN = 450  # km by road. Farther takes all day on an ordinary train, so people fly.
 SAFARI = re.compile(r"(?i)\bdesert\b.{0,20}?\bsafari\b")
 DESERT = re.compile(r"(?i)^(?:dubai|abu dhabi|sharjah|ras al khaimah|doha|jaisalmer)\b")  # where one is sold
 SAFARI_PRICE = 45  # dollars a head, with dinner
@@ -75,35 +81,52 @@ def stated(item: dict, opens: int, closes: int) -> tuple[int, int, list]:
     return opens, closes, closed if len(closed) < 7 else []
 
 
-def prompt(trip_request: str, days: int, cities: list, weather: str, road: dict | None = None) -> str:
-    wanted = round(max(1, days) * 3 * 1.5)
+def dates(start: date | None, days: int) -> str:
+    return f"\nDates: {start:%d %b %Y} to {start + timedelta(days=max(1, days) - 1):%d %b %Y}" if start else ""
+
+
+def prompt(trip_request: str, days: int, cities: list, weather: str, road: dict | None = None, start: date | None = None) -> str:
+    whole, wanted = days, round(max(1, days) * 3 * 1.5)
     if road:  # nothing is seen on the days of the long drives
         driving = {leg["day"] for leg in road["legs"]}
         stays = [town for day, town in enumerate(road["nights"], 1) if day not in driving]
         if stays:
             cities, days, wanted = list(dict.fromkeys(stays)), len(stays), 4 * len(stays)
     where = ", ".join(city.split(",")[0] for city in cities) or "the destination"
+    names = [city.split(",")[0] for city in cities]
+    # A city can turn into a day trip, so also the way past it.
+    pairs = [] if road else [*zip(names, names[1:]), *zip(names, names[2:])]
+    rides = f"""
+Next to "places", also give "rides", how most people travel between these cities,
+or how the request asks to: {"; ".join(f"{a} to {b}" for a, b in pairs)}.
+"rides": [{{"from": "{pairs[0][0]}", "to": "{pairs[0][1]}", "by": "train", "minutes": 150, "usd": 40}}]
+by is one of {", ".join(BETWEEN)}. Never a train where no railway goes, such as to an
+island. minutes is the usual time on the way, for a flight only the time in the air,
+and usd is one adult's ticket, or the whole car.
+""" if pairs else ""
     return f"""
 Suggest places to visit for this trip. Do not write an itinerary: the app plans
 the days, times, rides, meals and prices itself.
 
 Request: {trip_request}
 Cities: {where}
-Days: {days}
+Days: {days}{dates(start, whole)}
 Weather: {weather[:600]}
 
 Reply with JSON only, {wanted} places or a few less, the best first, spread over
 the cities:
 {{"places": [{{"name": "Fort Aguada", "city": "Goa", "kind": "sight",
   "minutes": 90, "price_usd": 0, "lat": 15.4920, "lon": 73.7737,
-  "opens": "09:30", "closes": "18:00", "closed": []}}]}}
+  "opens": "09:30", "closes": "18:00", "closed": ["Friday"]}}]}}
 
 kind is one of {", ".join(KINDS)}. price_usd is the entry price for one adult, 0
 if it is free. opens and closes are the hours in the month of the visit, and
-closed lists the weekdays it is shut, such as ["Monday"]. Where a desert safari is sold, include
+closed lists the weekdays it is shut, or [] if it opens every day. Most museums and
+many palaces shut one day a week. Leave out a place that is shut for repairs on
+those dates. Where a desert safari is sold, include
 one named "Desert Safari". Name only places that exist and are open. No restaurants, hotels,
 stations or airports, and no whole town or district.
-"""
+{rides}"""
 
 
 # A follow-up that only adds, removes or swaps places.
@@ -129,14 +152,14 @@ def is_edit(message: str) -> bool:
     return bool(EDIT.search(message) and not WIDER.search(message))
 
 
-def edit_prompt(message: str, places: list, cities: list) -> str:
+def edit_prompt(message: str, places: list, cities: list, start: date | None = None, days: int = 1) -> str:
     listed = "; ".join(f"{p['name']} ({p['city'].split(',')[0]})" for p in places)
     return f"""
 The traveller wants to change the places of their trip. Do not suggest a new trip
 and do not write an itinerary.
 
 Places now: {listed}
-Cities: {", ".join(city.split(",")[0] for city in cities)}
+Cities: {", ".join(city.split(",")[0] for city in cities)}{dates(start, days)}
 Change asked for: {message}
 
 Reply with JSON only, naming only what the change asks for:
@@ -185,6 +208,19 @@ def number(value, default: float = 0) -> float:
     return found if found == found and abs(found) < 1e7 else default
 
 
+def read_rides(reply: str) -> list:
+    """The ways between the cities in the AI's reply. Trip.between checks them."""
+    try:
+        listed = json.loads(re.search(r"\{.*\}", reply or "", re.S)[0]).get("rides")
+    except (TypeError, ValueError, AttributeError):
+        return []
+    return [
+        {"ends": [str(r.get(end) or "").split(",")[0].strip().lower() for end in ("from", "to")],
+         "by": r["by"], "minutes": number(r.get("minutes")), "usd": number(r.get("usd"))}
+        for r in (listed if isinstance(listed, list) else []) if isinstance(r, dict) and r.get("by") in list(BETWEEN)
+    ]
+
+
 def read(reply: str, cities: list) -> list:
     """The places of the AI's reply that are complete enough to plan with."""
     found = re.search(r"\{.*\}", reply or "", re.S)
@@ -218,6 +254,7 @@ def read(reply: str, cities: list) -> list:
             "name": name, "city": city, "kind": kind, "at": at, "opens": opens, "closes": closes, "closed": closed,
             "minutes": int(min(240, max(30, number(item.get("minutes"), 90)))),
             "usd": min(MOST.get(kind, 40), max(0, number(item.get("price_usd")))), "source": "estimate", "said": at,
+            "told": None not in [read_time(str(item.get(key) or "")) for key in ("opens", "closes")],
         })
     return places
 
@@ -242,9 +279,36 @@ class Trip:
         self.said = said.lower()
         self.tight = bool(re.search(r"(?i)\bcheap|\blow.?cost|\bbudget\b|\bunder\b.*\d", said))
         self.cab = bool(re.search(r"(?i)\b(?:taxi|cab|private car|chauffeur)", said))
+        self.rides = state.get("rides") or []
+        self.airport_ride = state.get("airport_ride") or 0  # minutes, from the last city
+        # Minutes that the clocks of each country are ahead of home.
+        self.clocks = {c.rpartition(",")[2]: ahead for c, ahead in zip(state.get("arrivals") or [], state.get("changes") or [])}
         self.hotels = {}
         for hotel in state.get("live_hotels") or []:  # the first of a city is the one chosen
             self.hotels.setdefault(hotel["city"].split(",")[0].strip().lower(), hotel)
+
+    def between(self, a: str, b: str, km: float) -> tuple[str, int, float]:
+        """How to go from one city to another: the mode, minutes and dollars for
+        everyone. As the AI says if that can be true, otherwise by the distance."""
+        ends = {name(a).lower(), name(b).lower()}
+        for ride in self.rides:
+            by, minutes = ride["by"], ride["minutes"]
+            if set(ride["ends"]) != ends or by == "flight" and self.land:
+                continue
+            if max(20, km / 1.3 / BETWEEN[by][1] * 60) <= minutes <= 10 * 60:
+                usd = min(max(ride["usd"], 1), 20 + km * 0.6)
+                return by, round(minutes / 5) * 5, usd * (-(-self.adults // 4) if by == "car" else self.adults)
+        fast = FAST_RAIL.search(b) and km > 100
+        if km > (900 if fast else SLOW_TRAIN) and not self.land:
+            return "flight", int(30 + km / 12), km * FARE * self.adults
+        fare = km * 0.17 if fast else max(km, 50) * FARE / 2 * self.level
+        by = "train" if fast or self.land else ""
+        return by, round((30 + (km * 0.3 if fast else km)) / 15) * 15, fare * self.adults
+
+    def later(self, a: str, b: str) -> int:
+        """Minutes that the clocks in b are ahead of those in a."""
+        there, here = (self.clocks.get(c.rpartition(",")[2]) for c in (b, a))
+        return 0 if None in (there, here) else there - here
 
     def money(self, usd: float) -> str:
         return self.cost(usd * self.rate)
@@ -400,14 +464,18 @@ def centre(trip: Trip, city: str, places: list) -> list:
     return [median(s[0] for s in spots), median(s[1] for s in spots)]
 
 
-def airport(trip: Trip, city: str, code: str) -> tuple[str, int, str]:
-    """How the airport is reached: the mode, minutes and cost."""
+def airport(trip: Trip, city: str, code: str, full: str = "") -> tuple[str, int, str]:
+    """How the airport is reached: the mode, minutes and cost. full: its name."""
     _, public, taxi, minutes = AIRPORTS.get(code, OTHER)
-    ways = next(iter((trip.hotel(city).get("airports") or {}).values()), {})
+    listed = trip.hotel(city).get("airports") or {}
+    ways = listed.get(full) or ({} if full else next(iter(listed.values()), {}))  # not another airport's
     cab = trip.cab or trip.level < 1
+    if code not in AIRPORTS and ways:  # nobody spends 45 minutes more on the bus with luggage
+        cab = cab or not ways.get("public") or ways["public"] > ways["taxi"] + 45
     usd = taxi * trip.level * -(-trip.adults // 4) if cab else public * trip.level * trip.adults
     if code not in AIRPORTS:  # the hotel listing can name another airport than the flight's
-        minutes = ways.get("taxi" if cab else "public") or minutes
+        usual = trip.airport_ride if code and trip.cities and city == trip.cities[-1] else 0
+        minutes = ways.get("taxi" if cab else "public") or usual or minutes
     return "Taxi" if cab else "Public transport", minutes, trip.money(usd)
 
 
@@ -429,7 +497,7 @@ def day_trips(state: dict, places: list, stay_in: set) -> tuple[dict, list]:
         stay = nights(Trip(state | {"cities": cities}))
         spot = {city: centre(trip, city, places) for city in cities}
         for before, city in zip(cities, cities[1:-1]):  # arrival and departure cities stay
-            if name(city) not in stay_in and stay[:-1].count(city) == 1 and road_km(spot[before], spot[city]) <= CHEAP_FAR:
+            if name(city) not in stay_in and stay[:-1].count(city) == 1 and (km := road_km(spot[before], spot[city])) <= CHEAP_FAR and trip.between(before, city, km)[0] not in ("ferry", "flight"):
                 places = [p | {"city": before, "trip": name(city)} if p["city"] == city else p for p in places]
                 cities.remove(city)
                 break
@@ -451,6 +519,14 @@ def nights(trip: Trip) -> list:
     listed = [city for i, city in enumerate(cities) for _ in range(share + (i < extra))][:count]
     listed = [*[cities[0]] * air, *listed]
     return [*listed, listed[-1]][: trip.days]
+
+
+def sunset(latitude: float, day: date) -> int:
+    """Minutes after midnight, to the half hour before. Many places are an hour
+    later by the clock, so it is early rather than late."""
+    tilt = radians(-23.4) * sin(radians(360 / 365 * (day.timetuple().tm_yday + 101)))
+    half = degrees(acos(max(-1, min(1, -tan(radians(latitude)) * tan(tilt))))) * 4
+    return int(12 * 60 + half) // 30 * 30
 
 
 def settle(day: Day, arrive: int) -> int:
@@ -500,7 +576,7 @@ def schedule(state: dict, places: list, start: date | None) -> tuple[str, dict]:
             elif trip.home:
                 way = (trip.flight or {}).get("back") or {}
                 departs = read_time(way.get("time", "")) or 18 * 60
-                mode, minutes, cost = airport(trip, city, way.get("from", ""))
+                mode, minutes, cost = airport(trip, city, way.get("from", ""), way.get("from_name", ""))
                 out = max(0, departs - (120 if trip.domestic else 180) - minutes)
                 leaving = [
                     (out, f"{mode} to the airport", cost),
@@ -548,12 +624,13 @@ def schedule(state: dict, places: list, start: date | None) -> tuple[str, dict]:
             if over:
                 late, sights, night = lands - 24 * 60, False, None
             else:
-                mode, minutes, cost = airport(trip, city, out.get("to", ""))
+                mode, minutes, cost = airport(trip, city, out.get("to", ""), out.get("to_name", ""))
                 arrive = day.add(lands + 45, f"{mode} from the airport to the city", cost) + minutes
                 free = settle(day, arrive)
                 day.lunch = arrive > 14 * 60
         elif late is not None:
-            mode, minutes, cost = airport(trip, city, ((trip.flight or {}).get("out") or {}).get("to", ""))
+            out = (trip.flight or {}).get("out") or {}
+            mode, minutes, cost = airport(trip, city, out.get("to", ""), out.get("to_name", ""))
             arrive = day.add(late + 45, f"{mode} from the airport to the city", cost) + minutes
             free = settle(day, arrive)
             day.lunch = arrive > 14 * 60  # eaten on the way
@@ -564,24 +641,25 @@ def schedule(state: dict, places: list, start: date | None) -> tuple[str, dict]:
                 free = day.add(8 * 60, "Breakfast at hotel", breakfast(trip, before or city)) + 60
             if moves:
                 km = road_km(centre(trip, before, places), base)
-                if km <= 900 or trip.land:
-                    fast = FAST_RAIL.search(city) and km > 100
-                    minutes = round((30 + (km * 0.3 if fast else km)) / 15) * 15
-                    fare = km * 0.17 if fast else max(km, 50) * FARE / 2 * trip.level
-                    day.add(free, f"Train {name(before)} → {name(city)}, arrives about {clock(min(free + minutes, 1439))}", trip.money(fare * trip.adults))
+                by, hours, usd = trip.between(before, city, km)
+                ahead = trip.later(before, city)
+                if by != "flight":
+                    minutes = hours + ahead
+                    day.add(free, f"{BETWEEN[by][0] if by else UNKNOWN} {name(before)} → {name(city)}, arrives about {clock(min(free + minutes, 1439))}", trip.money(usd))
                     if free + minutes > 13 * 60 + 30:
-                        day.add(12 * 60 + 30, "Lunch on the train", trip.meal("lunch"))
+                        day.add(12 * 60 + 30, "Lunch on the way", trip.meal("lunch"))
                         day.lunch = True
                     if free + minutes > 20 * 60 + 30:
-                        day.add(19 * 60 + 30, "Dinner on the train", trip.meal("dinner"))
+                        day.add(19 * 60 + 30, "Dinner on the way", trip.meal("dinner"))
                         day.dinner = True
                     free = settle(day, free + minutes)
                 else:
                     mode, minutes, cost = airport(trip, before, "")
                     departs = max(free + minutes + 180, 13 * 60)
+                    # shortcut: lands the same day. A long flight east, such as Paris to Singapore, needs a night in the air.
                     day.add(departs - 180 - minutes, f"{mode} to the airport", cost)
-                    lands = departs + int(30 + km / 12)
-                    day.add(departs, f"Flight: {name(before)} to {name(city)}, lands at {clock(min(lands, 1439))} local time", trip.money(km * FARE * trip.adults))
+                    lands = max(0, departs + hours + ahead)
+                    day.add(departs, f"Flight: {name(before)} to {name(city)}, lands at {clock(min(lands, 1439))} local time", trip.money(usd))
                     mode, minutes, cost = airport(trip, city, "")
                     arrive = day.add(lands + 45, f"{mode} from the airport to the city", cost) + minutes
                     free = settle(day, arrive)
@@ -648,9 +726,8 @@ def build(state: dict, places: list) -> tuple[str, dict]:
             for pattern, (first, last) in SHUT.items()
         )]
     for place in places:
-        winter = (11, 12, 1, 2) if place["at"][0] > 0 else (5, 6, 7, 8)
-        if start and place["kind"] in ("park", "beach") and abs(place["at"][0]) > 30 and start.month in winter:
-            place["closes"] = min(place["closes"], 17 * 60)  # dark early
+        if start and place["kind"] in ("park", "beach") and abs(place["at"][0]) > 30:
+            place["closes"] = min(place["closes"], sunset(place["at"][0], start))
         for pattern, open_on in SPECIAL_DAYS.items():
             if re.search(pattern, place["name"], re.I):
                 place["closed"] = sorted(set(range(7)) - open_on)

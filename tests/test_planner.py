@@ -404,3 +404,96 @@ def test_two_places_the_ai_puts_far_apart_are_not_a_short_walk():
 
 def test_the_flight_home_names_its_airport():
     assert "| Flight: Tokyo to Delhi, from NRT |" in tokyo([("Ueno Park", "park")])
+
+
+# ---------- The fixes of the Japan runs, for every country ----------
+
+
+def tour(cities: list, spots: list, rides: list = (), **more) -> tuple[dict, str]:
+    """A week through these cities, with a sight or two in each."""
+    listed = [{"name": f"Sight {'ABCDEFGH'[i]}ville", "city": c.split(",")[0], "lat": at[0], "lon": at[1]} for i, (c, at) in enumerate(zip(cities, spots))]
+    reply = json.dumps({"places": listed, "rides": list(rides)})
+    state = {
+        "cities": cities, "days": 8, "adults": 2, "home": "Delhi", "currency": "INR", "trip_request": "8 days for two",
+        "landing_shifts": [300], "live_hotels": [], "start_date": "2027-03-01", "rides": planner.read_rides(reply),
+    } | more
+    plan, places = planner.build(state, planner.read(reply, cities))
+    assert check(state | {"places": places}, plan) == [], plan
+    return state, plan
+
+
+GREECE = ["Athens,GR", "Santorini,GR"], [[37.97, 23.73], [36.42, 25.43]]
+
+
+def way(a, b, by, minutes, usd):
+    return {"from": a, "to": b, "by": by, "minutes": minutes, "usd": usd}
+
+
+def test_an_island_is_reached_by_ferry_or_by_air_and_never_by_train():
+    ferry = tour(*GREECE, [way("Athens", "Santorini", "ferry", 300, 60)])[1]
+    assert "| Ferry Athens → Santorini, arrives about 14:00 | 10560 |" in ferry and "Lunch on the way" in ferry
+    assert "Flight: Athens to Santorini" in tour(*GREECE, [way("Athens", "Santorini", "flight", 50, 80)])[1]
+    assert "Train" not in tour(*GREECE)[1]  # the AI did not say
+
+
+def test_an_ordinary_train_takes_the_time_the_ai_gives():
+    plan = tour(["London,GB", "Edinburgh,GB"], [[51.51, -0.13], [55.95, -3.19]], [way("London", "Edinburgh", "train", 270, 90)])[1]
+    assert "Train London → Edinburgh, arrives about 13:30" in plan
+
+
+@pytest.mark.parametrize("ride", [
+    way("Athens", "Santorini", "train", 5, 60), way("Athens", "Santorini", "flight", 5000, 60), way("Athens", "Santorini", "teleport", 90, 60),
+    way("Athens", "Paris", "ferry", 300, 60), "nonsense", {"by": ["train"]},
+])
+def test_an_impossible_ride_is_not_believed(ride):
+    assert tour(*GREECE, [ride])[1] == tour(*GREECE)[1]
+
+
+def test_a_one_night_island_next_door_is_not_a_day_trip():
+    cities, spots = ["Phuket,TH", "Phi Phi,TH", "Krabi,TH"], [[7.89, 98.30], [7.74, 98.55], [8.03, 98.82]]
+    rides = [way("Phuket", "Phi Phi", "ferry", 120, 20), way("Phi Phi", "Krabi", "ferry", 90, 15)]
+    assert "→ Phi Phi" in tour(cities, spots, rides, days=5)[1]
+    assert "day trip to Phi Phi" in tour(cities, spots, days=5)[1]
+
+
+def test_a_flight_between_countries_lands_by_the_local_clock():
+    cities, spots = ["Bangkok,TH", "Tokyo,JP"], [[13.75, 100.5], [35.68, 139.76]]
+    plan = tour(cities, spots, [way("Bangkok", "Tokyo", "flight", 350, 250)], arrivals=cities, changes=[90, 210])[1]
+    assert "| 13:00 | Flight: Bangkok to Tokyo, lands at 20:50 local time |" in plan
+
+
+def test_the_ai_is_told_the_dates_and_asked_for_the_rides():
+    text = planner.prompt("trip", 8, GREECE[0], "", None, date(2027, 3, 1))
+    assert "01 Mar 2027 to 08 Mar 2027" in text and "Athens to Santorini" in text
+    assert '"rides"' not in planner.prompt("trip", 3, ["Goa,IN"], "")
+
+
+@pytest.mark.parametrize("latitude, day, earliest, latest", [
+    (35.7, date(2027, 1, 29), 1000, 1030), (51.5, date(2026, 12, 20), 900, 955), (51.5, date(2027, 6, 20), 1140, 1282),
+    (-33.9, date(2027, 6, 20), 960, 1015), (-33.9, date(2027, 1, 5), 1110, 1210), (69.6, date(2026, 12, 20), 720, 720),
+])
+def test_sunset_anywhere(latitude, day, earliest, latest):
+    assert earliest <= planner.sunset(latitude, day) <= latest
+
+
+def test_a_closing_day_that_only_one_source_knows_is_kept(monkeypatch):
+    monkeypatch.delenv("GEOAPIFY_API_KEY", raising=False)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    listed = [{"name": "Louvre Museum", "city": "Paris", "lat": 48.86, "lon": 2.34, "opens": "09:00", "closes": "18:00", "closed": ["Tuesday"]}]
+    place = planner.read(json.dumps({"places": listed}), ["Paris,FR"])[0]
+    facts.memory.clear()
+    fact = {"at": [48.86, 2.34], "hours": {"opens": 570, "closes": 1200, "closed": []}}
+    facts.memory["place:louvre museum|paris,fr"] = (fact, datetime.now(timezone.utc))
+    found = asyncio.run(facts.confirm([place]))[0]
+    facts.memory.clear()
+    assert (found["opens"], found["closes"], found["closed"]) == (570, 1080, [1])
+    assert fact["hours"]["closed"] == []  # the stored fact stays as the map gave it
+
+
+def test_the_airport_ride_is_the_one_of_the_flights_airport():
+    listed = {"Orly Airport": {"taxi": 30, "public": 40}, "Beauvais Airport": {"taxi": 80, "public": 95}, "Far Airport": {"taxi": 40, "public": 0}}
+    state = trip(0)[1] | {"cities": ["Paris,FR"], "live_hotels": [{"city": "Paris,FR", "name": "Inn", "rate": 1, "airports": listed}], "airport_ride": 85}
+    ride = lambda full: planner.airport(planner.Trip(state), "Paris,FR", "BVA", full)[:2]
+    assert ride("Beauvais Airport") == ("Public transport", 95)
+    assert ride("Not Listed Airport") == ("Public transport", 85)  # as the AI says, not Orly's
+    assert ride("Far Airport") == ("Taxi", 40)
