@@ -115,6 +115,16 @@ WIDER = re.compile(
 )
 
 
+def typed_after(message: str, first: str) -> str:
+    """What was typed after the first request, when it was left in the box and
+    added to. Otherwise the whole message."""
+    said = lambda text: re.findall(r"\w+", text.lower())
+    for i in range(1, len(message)):
+        if first and said(message[:i]) == said(first) and not message[i].isalnum():
+            return message[i:].strip(" .,;:-\"'\n") or message
+    return message
+
+
 def is_edit(message: str) -> bool:
     return bool(EDIT.search(message) and not WIDER.search(message))
 

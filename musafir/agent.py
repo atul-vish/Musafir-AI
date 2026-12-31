@@ -371,17 +371,19 @@ async def read_trip(ctx: Context, node_input: str, user_message: str) -> str:
             logger.warning("No second reading: %s", type(error).__name__)
     ctx.state["unread"] = not found
     before = ctx.state.get("reading")
+    first = before[3] if before and len(before) > 3 else ""
+    change = planner.typed_after(user_message, first)
     kept = []
-    if NEW_PLANNER and before and planner.is_edit(user_message) and previous_trip(ctx.state, user_message):
+    if NEW_PLANNER and before and planner.is_edit(change) and previous_trip(ctx.state, change):
         kept = ctx.state.get("candidates") or []
         towns = found[0].get("cities") if found else None
         known = {name_of(c).lower() for c in before[0].get("cities") or []}
-        if any(name_of(c).lower() not in known and name_of(c).lower() in user_message.lower() for c in towns or []):
+        if any(name_of(c).lower() not in known and name_of(c).lower() in change.lower() for c in towns or []):
             kept = []  # a new city to go to
     if kept:  # only the places change, so the trip is the one already read
-        found = tuple(before)
+        found = tuple(before[:3])
     ctx.state["kept_places"] = kept
-    ctx.state["change"] = user_message if kept else ""
+    ctx.state["change"] = change if kept else ""
     ctx.state["no_safari"] = bool(kept) and (
         ctx.state.get("no_safari", False) or bool(re.search(r"(?i)\b(?:remove|skip|drop|take out)\b.*\bsafari", user_message))
     )
@@ -393,7 +395,7 @@ async def read_trip(ctx: Context, node_input: str, user_message: str) -> str:
         if not SAYS_WHO.search(said):
             trip["adults"] = 1
     ctx.state["trip_request"] = request or user_message
-    ctx.state["reading"] = [dict(trip), request, city] if found else None
+    ctx.state["reading"] = [dict(trip), request, city, first if kept else user_message] if found else None
     cities = trip.get("cities")
     cities = [c.strip() for c in cities if isinstance(c, str) and c.strip()][:6] if isinstance(cities, list) else []
     cities = cities or ([city] if city else [])

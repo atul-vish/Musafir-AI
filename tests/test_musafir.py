@@ -2621,3 +2621,21 @@ def test_a_follow_up_about_places_keeps_the_rest_of_the_trip(replies, monkeypatc
     state = plan("4 days in Dubai", "swap Burj Khalifa for Dubai Frame")
     assert state["days"] == 4 and state["cities"] == ["Dubai,AE"]
     assert "Dubai Frame" in state["itinerary"] and "Burj Khalifa" not in state["itinerary"] and "Dubai Mall" in state["itinerary"]
+
+
+def test_a_change_typed_after_the_first_request_is_still_a_change(replies, monkeypatch):
+    from musafir import agent
+
+    monkeypatch.setattr(agent, "NEW_PLANNER", True)
+    monkeypatch.delenv("GEOAPIFY_API_KEY", raising=False)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    place = lambda name, lat: {"name": name, "city": "Dubai", "lat": lat, "lon": 55.27}
+    replies["JSON"][:] = ['{"request": "4 day Dubai trip", "city": "Dubai,AE", "days": 4}']
+    replies["day-by-day"][:] = [
+        json.dumps({"places": [place("Burj Khalifa", 25.197), place("Dubai Mall", 25.198)]}),
+        json.dumps({"remove": ["Burj Khalifa"], "add": [place("Dubai Frame", 25.235)]}),
+    ]
+    first = "Plan a complete 4 days Dubai trip under 2 lakhs."
+    state = plan(first, f'{first} "swap Burj Khalifa for Dubai Frame"')
+    assert "Dubai Frame" in state["itinerary"] and "Burj Khalifa" not in state["itinerary"] and "Dubai Mall" in state["itinerary"]
+    assert "Change asked for: swap Burj Khalifa for Dubai Frame\n" in "\n".join(replies["prompts"])
