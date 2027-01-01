@@ -803,3 +803,32 @@ def test_packing_tips_are_not_repeated_and_fit_the_trip():
     assert not hot_all_day(warm, ["Dubai,AE"], at(25.2))
     assert not hot_all_day(warm, ["Bangkok,TH", "Chiang Mai,TH"], at(13.7))
     assert not hot_all_day("", ["Singapore,SG"], at(1.3))
+
+
+def test_no_bus_goes_up_to_a_hill_site():
+    places = planner.read(json.dumps({"places": [
+        {"name": "Ancient Thera", "city": "Santorini", "lat": 36.363, "lon": 25.479},
+        {"name": "Hill Shrine", "city": "Santorini", "lat": 36.44, "lon": 25.43, "transit": False},
+        {"name": "Village Museum", "city": "Santorini", "lat": 36.42, "lon": 25.43},
+    ]}), ["Santorini,GR"])
+    assert [p["taxi"] for p in places] == [True, True, False]
+    state = trip(0)[1] | {"cities": ["Santorini,GR"], "days": 3, "live_flight": None, "land": None, "live_hotels": [], "user_message": "a trip", "trip_request": "a trip"}
+    plan_ = planner.build(state, places)[0]
+    assert "Taxi to Ancient Thera" in plan_ and "Taxi to Hill Shrine" in plan_
+    assert "Public transport to Ancient Thera" not in plan_ and "Public transport to Hill Shrine" not in plan_
+
+
+def test_no_tip_promises_warm_evenings_in_the_cool_months():
+    from musafir.agent import cool_season
+
+    plan_ = "### Day 1 – X – Arrival\n"
+    tips = ("**Final Recommendations**\n- Pack layers; mornings can be cool, but evenings warm.\n"
+            "- Enjoy the warm evenings outdoors.\n- Take a warm layer for the evenings.")
+    said = check_summary(tips, plan_, cool=True)
+    assert said == "**Final Recommendations**\n- Pack layers; mornings can be cool.\n- Take a warm layer for the evenings."
+    assert check_summary(tips, plan_) == tips  # a summer or tropical trip
+
+    at = lambda lat: [{"at": [lat, 20]}]
+    assert cool_season("2027-03-01", at(37.9)) and cool_season("2027-07-01", at(-33.9))
+    assert not cool_season("2027-07-01", at(37.9)) and not cool_season("2027-01-01", at(-33.9))
+    assert not cool_season("2027-03-01", at(1.3)) and not cool_season("", at(37.9))

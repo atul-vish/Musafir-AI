@@ -46,6 +46,8 @@ CORRECTED = {"Al Fahidi Fort Museum": {"kind": "museum", "opens": 10 * 60, "clos
 }
 # Seen on the ticket of a bigger place, so not a visit of its own.
 INSIDE = {r"wat phra kaew|emerald buddha": "Grand Palace", r"sistine chapel": "Vatican Museum"}
+# No bus or train goes up to these.
+NO_TRANSIT = r"ancient th[ei]ra"
 # Train fares the AI puts far too low, in dollars.
 FARES = {frozenset(("tokyo", "kyoto")): 90, frozenset(("tokyo", "osaka")): 95}
 # Countries whose trains between cities run at about 200 km/h.
@@ -71,6 +73,7 @@ HOURS = {
     r"tokyo national museum": {"closed": [0]},
     r"kyoto railway museum": {"closed": [2]},
     r"museum of (?:prehistoric )?thera": {"closes": 15 * 60 + 30},  # all year
+    r"ancient th[ei]ra": {"usd": 11, "opens": 8 * 60 + 30, "closes": 15 * 60 + 30, "closed": [2]},  # EUR 10
     r"chinatown heritage cent": {"usd": 19, "opens": 10 * 60, "closes": 19 * 60},  # SGD 25, reopened 2025
     r"\bwat arun\b": {"usd": 6, "closes": 18 * 60},  # THB 200
     r"bangkok art (?:&|and) culture cent": {"usd": 0, "opens": 10 * 60, "closes": 20 * 60, "closed": [0]},
@@ -131,14 +134,15 @@ Reply with JSON only, {wanted} places or a few less, the best first, spread over
 the cities:
 {{"places": [{{"name": "Fort Aguada", "city": "Goa", "kind": "sight",
   "minutes": 90, "price_usd": 0, "lat": 15.4920, "lon": 73.7737,
-  "opens": "09:30", "closes": "18:00", "closed": ["Friday"], "inside": ""}}]}}
+  "opens": "09:30", "closes": "18:00", "closed": ["Friday"], "inside": "", "transit": true}}]}}
 
 kind is one of {", ".join(KINDS)}. price_usd is the entry price for one
 foreign adult, 0 if it is free. opens and closes are the hours in the month of the visit, and
 closed lists the weekdays it is shut, or [] if it opens every day. Most museums and
 many palaces shut one day a week. inside is the name of the bigger place
 that a place is a part of and shares its ticket with, as Wat Phra Kaew is of the Grand
-Palace, otherwise "". Leave out a place that is shut on those dates,
+Palace, otherwise "". transit is false only where no public bus or train
+goes near, as at a ruin on a steep hill. Leave out a place that is shut on those dates,
 for repairs or for the season. Where a desert safari is sold, include
 one named "Desert Safari". Name only places that exist and are open. No restaurants, hotels,
 stations or airports, and no whole town or district.
@@ -321,6 +325,7 @@ def read(reply: str, cities: list) -> list:
             "usd": min(MOST.get(kind, 40), max(0, number(item.get("price_usd")))), "source": "estimate", "said": at,
             "told": None not in [read_time(str(item.get(key) or "")) for key in ("opens", "closes")],
             "inside": next((whole for part, whole in INSIDE.items() if re.search(part, name, re.I)), str(item.get("inside") or "")),
+            "taxi": item.get("transit") is False or bool(re.search(NO_TRANSIT, name, re.I)),
         })
     # One visit for a place and what is inside it on the same ticket.
     return [p for p in places if not (len(p["inside"]) > 3 and any(
@@ -420,13 +425,13 @@ class Day:
         return f"**Day {self.number} – {self.title}**\n\n| Time | Activity | Cost ({currency}) |\n|---|---|---|\n{rows}\n"
 
 
-def ride(trip: Trip, a: list, b: list, to: str, apart: float = 0) -> tuple[str, int, str]:
+def ride(trip: Trip, a: list, b: list, to: str, apart: float = 0, cab: bool = False) -> tuple[str, int, str]:
     """The row, minutes and cost of going from a to b. apart: the km between the
     places as the AI gave them, in case the map found a namesake."""
     km = road_km(a, b)
     if km <= 1 < apart:
         km = apart
-    mode, minutes, usd = travel(km, trip.level, trip.adults, trip.cab)
+    mode, minutes, usd = travel(km, trip.level, trip.adults, trip.cab or cab)
     cost = trip.money(usd)
     if trip.road and km > 1 and trip.road.get("own"):
         mode, minutes, cost = "Drive", travel(km, trip.level, trip.adults, True)[1], trip.cost(max(km, 3) * trip.road["rate"])
@@ -450,7 +455,8 @@ def simulate(trip: Trip, day: Day, order: tuple, start: int, base: list, end: in
 
     for place in order:
         apart = road_km(done[-1]["said"], place["said"]) if done and "said" in done[-1] and "said" in place else 0
-        row, minutes, cost = ride(trip, here, place["at"], f"to {place['name']}", apart)
+        row, minutes, cost = ride(trip, here, place["at"], f"to {place['name']}", apart,
+                                  place.get("taxi") or bool(done and done[-1].get("taxi")))
         dine = not plan.dinner and bool(done) and now >= DINNER  # before going on
         arrive = now + minutes + (60 if dine else 0)
         begin = max(arrive, place["opens"])
@@ -460,7 +466,7 @@ def simulate(trip: Trip, day: Day, order: tuple, start: int, base: list, end: in
         if done and begin - arrive - (60 if lunch_first else 0) > WAIT:
             continue
         finish = begin + place["minutes"]
-        home_at = finish + (ride(trip, place["at"], base, "back to hotel")[1] if back else 0)
+        home_at = finish + (ride(trip, place["at"], base, "back to hotel", cab=place.get("taxi"))[1] if back else 0)
         home_at += 60 if not (plan.lunch or lunch_first) and finish >= 11 * 60 + 30 else 0
         if finish > min(place["closes"], 22 * 60) or home_at > end:
             continue
@@ -482,7 +488,7 @@ def simulate(trip: Trip, day: Day, order: tuple, start: int, base: list, end: in
     if back and here is not base:
         if not plan.lunch and now >= 11 * 60 + 30:
             now = eat(max(now, 12 * 60), "lunch", "at a local restaurant nearby")
-        row, minutes, cost = ride(trip, here, base, "back to hotel")
+        row, minutes, cost = ride(trip, here, base, "back to hotel", cab=bool(done and done[-1].get("taxi")))
         now = plan.add(now, row, cost) + minutes
         moving += minutes
     return plan, done, moving, now

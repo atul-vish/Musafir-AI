@@ -1360,6 +1360,15 @@ def hot_all_day(weather_results: str, cities: list, places: list) -> bool:
     return len(cities) == 1 and bool(temps and latitudes) and min(temps) >= 24 and max(latitudes) < 23.5
 
 
+def cool_season(start_date: str, places: list) -> bool:
+    """Outside the tropics and outside summer, where no evening is sure to be warm."""
+    month = re.match(r"\d{4}-(\d\d)", start_date or "")
+    latitudes = [p["at"][0] for p in places if p.get("at")]
+    if not (month and latitudes) or min(map(abs, latitudes)) < 30:
+        return False
+    return int(month[1]) not in ((6, 7, 8, 9) if latitudes[0] > 0 else (12, 1, 2, 3))
+
+
 def summary_prompt(trip_request: str, itinerary: str, weather_results: str) -> str:
     later = re.search(r"Your trip starts on (\d+ \w+ \d+)", weather_results)
     if later:  # today's forecast says nothing about those dates
@@ -1422,7 +1431,8 @@ def assemble_plan(
     """Join the finished sections as they are, so nothing is written twice."""
     kinds = " ".join(p["kind"] for p in ctx.state.get("candidates") or [] if p["name"] in itinerary)
     node_input = check_summary(drop_pass_advice(node_input, bool(road and road["own"])), itinerary, kinds,
-                               hot_all_day(weather_results, ctx.state.get("cities") or [], ctx.state.get("candidates") or []))
+                               hot_all_day(weather_results, ctx.state.get("cities") or [], ctx.state.get("candidates") or []),
+                               cool_season(ctx.state.get("start_date"), ctx.state.get("candidates") or []))
     # The rewritten request can drop the budget, so look at the message too.
     stated = user_message if read_budget(user_message) else trip_request
     budget, fits = check_budget(stated, itinerary)
