@@ -777,3 +777,29 @@ def test_a_map_hit_far_from_where_the_place_is_said_to_be_is_not_used(monkeypatc
     })
     far, near = asyncio.run(facts.confirm([place("Sky Deck"), place("Near Deck")]))
     assert far["at"] == [1.2834, 103.8607] and far["source"] == "estimate" and near["source"] == "map"
+
+
+def test_packing_tips_are_not_repeated_and_fit_the_trip():
+    from musafir.agent import hot_all_day
+
+    plan_ = "### Day 1 – X – Arrival\n\n| 09:00 | Public transport to the city | 1 |"
+    tips = ("**Final Recommendations**\n"
+            "- Wear light, breathable clothing with a light jacket for cooler evenings.\n"
+            "- Pack an umbrella or raincoat; showers are brief.\n"
+            "- Bring a reusable water bottle.\n"
+            "- Carry a compact umbrella for quick street‑car or bus rides.\n"
+            "- Pack an umbrella and sunscreen.")
+    hot = check_summary(tips, plan_, hot=True)
+    assert "- Wear light, breathable clothing.\n" in hot and "jacket" not in hot
+    assert hot.count("umbrella") == 2 and "street" not in hot and "sunscreen" in hot  # the last adds something
+    assert "jacket for cooler evenings" in check_summary(tips, plan_)  # a cool place keeps it
+    assert "rain jacket" in check_summary("**Final Recommendations**\n- Take a rain jacket.", plan_, hot=True)
+    assert "tram" in check_summary("**Final Recommendations**\n- Ride the tram.", plan_ + " Take the tram")
+
+    warm, mild = "Current: 30.8°C ... **28.02°C**", "Current: 30.8°C ... 17°C"
+    at = lambda lat: [{"at": [lat, 100]}]
+    assert hot_all_day(warm, ["Singapore,SG"], at(1.3))
+    assert not hot_all_day(mild, ["Singapore,SG"], at(1.3))
+    assert not hot_all_day(warm, ["Dubai,AE"], at(25.2))
+    assert not hot_all_day(warm, ["Bangkok,TH", "Chiang Mai,TH"], at(13.7))
+    assert not hot_all_day("", ["Singapore,SG"], at(1.3))

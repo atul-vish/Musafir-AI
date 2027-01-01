@@ -643,7 +643,29 @@ AIRPORT_TIP = re.compile(r"(?i)\bairport\b.*\bhours?\b|\bhours?\b.*\b(?:airport|
 ARRIVAL_TIP = re.compile(r"(?i)\b(?:arriv\w+|land(?:ing)?|fly(?:ing)? in)\b(?: early)?(?: in the)? (?:morning|afternoon|evening)\b|\b(?:morning|evening) (?:arrival|flight)\b")
 
 
-def check_summary(summary: str, itinerary: str, kinds_seen: str = "") -> str:
+# Things a tip can tell the traveller to take. Once is enough.
+GEAR = (r"umbrella|rain ?coat|rain jacket|poncho", r"sun ?screen|sun ?block|sun hat|sunglasses", r"water bottle",
+        r"\bsim\b|wi.?fi", r"\bshoes|footwear", r"power ?bank|charger", r"adapt[eo]r", r"breathable")
+WARM = r"(?<!rain )(?:jackets?|sweaters?|fleece|cardigan|hoodie|warm (?:layers?|clothes|clothing))"
+
+
+def check_tip(line: str, shown: str, given: set, hot: bool) -> str:
+    """The tip, or "" if it repeats an earlier one or names what the trip does not have.
+    given: the things already advised. hot: warm all day and night."""
+    if re.search(r"(?i)\b(?:street.?cars?|trams?)\b", line) and not re.search(r"(?i)\btram", shown):
+        return ""
+    if hot and not re.search(r"(?i)air.?con|temple|mosque|church|mountain|hill", line):
+        line = re.sub(rf"(?i),? (?:with|and|plus) (?:an? )?(?:(?:light|thin) )?\b{WARM}\b[^.;,]*", "", line)
+        if re.search(rf"(?i)\b{WARM}\b", line):
+            return ""
+    gear = {thing for thing in GEAR if re.search(rf"(?i){thing}", line)}
+    if gear and gear <= given:
+        return ""
+    given |= gear
+    return line
+
+
+def check_summary(summary: str, itinerary: str, kinds_seen: str = "", hot: bool = False) -> str:
     """R16: the summary without the sentences that name a sight the plan does not have.
     kinds_seen: what the places are, where their names do not say it."""
     shown = words(f"{itinerary} {kinds_seen}")
@@ -655,9 +677,13 @@ def check_summary(summary: str, itinerary: str, kinds_seen: str = "") -> str:
         return any(kind not in shown for kind in kinds)
 
     lines = []
-    tips = False
+    tips, given = False, set()
     for line in summary.split("\n"):
         tips = tips or "recommendation" in line.lower()
+        if tips and re.match(r"\s*(?:[-*•]|\d+[.)])\s", line):
+            line = check_tip(line, itinerary, given, hot)
+            if not line:
+                continue
         if (AIRPORT_TIP.search(line) or ARRIVAL_TIP.search(line)) and re.match(r"\s*(?:[-*•]|\d+[.)])\s", line):
             continue
         label = re.match(r"\W*\*\*[^*]+\*\*:?\s*|\W*", line)[0]

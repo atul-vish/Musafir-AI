@@ -1353,6 +1353,13 @@ def day_headings(itinerary: str) -> str:
     return "\n".join(part.split("\n")[0].strip(" #*") for part in split_days(itinerary)[1:])
 
 
+def hot_all_day(weather_results: str, cities: list, places: list) -> bool:
+    """One city in the tropics where it is warm now. The seasons change little there."""
+    temps = [float(t) for t in re.findall(r"(-?\d+(?:\.\d+)?)\s*°C", weather_results)]
+    latitudes = [abs(p["at"][0]) for p in places if p.get("at")]
+    return len(cities) == 1 and bool(temps and latitudes) and min(temps) >= 24 and max(latitudes) < 23.5
+
+
 def summary_prompt(trip_request: str, itinerary: str, weather_results: str) -> str:
     later = re.search(r"Your trip starts on (\d+ \w+ \d+)", weather_results)
     if later:  # today's forecast says nothing about those dates
@@ -1380,7 +1387,9 @@ the app. Do not mention the budget or whether the trip fits it, because the
 app states that. Do not recommend rail or travel passes, because the plan pays
 for single tickets. Do not say how early to be at the airport,
 or when to arrive or fly, because the flights are already chosen.
-Do not teach words or phrases of a language, because they are often wrong. Total output under 120 words.
+Do not teach words or phrases of a language, because they are often wrong.
+Give each piece of advice once. Advise warm clothes only where the days or nights
+are cool on those dates, and name no kind of vehicle. Total output under 120 words.
 """
 
 
@@ -1412,7 +1421,8 @@ def assemble_plan(
 ) -> str:
     """Join the finished sections as they are, so nothing is written twice."""
     kinds = " ".join(p["kind"] for p in ctx.state.get("candidates") or [] if p["name"] in itinerary)
-    node_input = check_summary(drop_pass_advice(node_input, bool(road and road["own"])), itinerary, kinds)
+    node_input = check_summary(drop_pass_advice(node_input, bool(road and road["own"])), itinerary, kinds,
+                               hot_all_day(weather_results, ctx.state.get("cities") or [], ctx.state.get("candidates") or []))
     # The rewritten request can drop the budget, so look at the message too.
     stated = user_message if read_budget(user_message) else trip_request
     budget, fits = check_budget(stated, itinerary)
