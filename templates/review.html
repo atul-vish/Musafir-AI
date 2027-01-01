@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex">
+    <title>Musafir AI - Review</title>
+    <style>
+        body { font-family: system-ui, sans-serif; max-width: 760px; margin: 0 auto; padding: 16px; color: #0d1b3d; }
+        input, select, button { font: inherit; padding: 8px; }
+        [hidden] { display: none !important; }
+        form { display: flex; flex-wrap: wrap; gap: 8px; }
+        label { display: flex; flex-direction: column; gap: 4px; }
+        li { margin-bottom: 12px; }
+        li button { margin-right: 8px; }
+    </style>
+</head>
+<body>
+    <h1>What Musafir has to learn</h1>
+
+    <form id="login">
+        <label>Password <input id="password" type="password" autocomplete="current-password" required></label>
+        <button>Open</button>
+    </form>
+    <p id="status" role="status"></p>
+
+    <main id="main" hidden>
+        <h2>Add or correct a fact</h2>
+        <p>Every later trip uses it. Write the place's name as the plan shows it, and check the fact against the place's own website first.</p>
+        <form id="fact">
+            <label>Place <input name="place" required maxlength="100"></label>
+            <label>City <input name="city" required maxlength="60"></label>
+            <label>What is true
+                <select name="kind">
+                    <option value="closed_days">Closed on these weekdays</option>
+                    <option value="hours">Opening hours</option>
+                    <option value="shut">Shut between two dates</option>
+                    <option value="price">Entry price (US$)</option>
+                    <option value="no_transit">No bus or train goes there</option>
+                    <option value="renamed">Has a new name</option>
+                    <option value="gone">Does not exist or has closed for good</option>
+                </select>
+            </label>
+            <label>Value <input name="value" maxlength="200"></label>
+            <input name="fault" type="hidden">
+            <button>Approve</button>
+        </form>
+
+        <h2>Faults and reports, most frequent first</h2>
+        <ul id="faults"></ul>
+
+        <h2>Facts in use</h2>
+        <ul id="facts"></ul>
+    </main>
+
+    <script>
+        const HINTS = {
+            closed_days: "Monday, Tuesday", hours: "09:00-17:00", shut: "2027-01-05 to 2027-03-01",
+            price: "12", no_transit: "leave empty", renamed: "the new name", gone: "leave empty"
+        };
+        const form = document.getElementById("fact");
+        const status = document.getElementById("status");
+
+        function hint() {
+            form.elements.value.placeholder = HINTS[form.elements.kind.value];
+        }
+
+        async function call(path, body) {
+            const response = await fetch(path, {
+                method: body ? "POST" : "GET",
+                headers: {
+                    "Content-Type": "application/json",
+                    "X-Review-Password": encodeURIComponent(document.getElementById("password").value)
+                },
+                body: body && JSON.stringify(body)
+            });
+            const data = await response.json();
+
+            if (!response.ok) {
+                throw new Error(typeof data.detail === "string" ? data.detail : "That did not work.");
+            }
+            return data;
+        }
+
+        // Text from visitors is only ever set as text, never as HTML.
+        function item(text, buttons) {
+            const li = document.createElement("li");
+            li.append(document.createTextNode(text), document.createElement("br"));
+            for (const [label, action] of buttons) {
+                const button = document.createElement("button");
+                button.type = "button";
+                button.textContent = label;
+                button.addEventListener("click", action);
+                li.append(button);
+            }
+            return li;
+        }
+
+        function edit(values) {
+            form.reset();
+            for (const [name, value] of Object.entries(values)) {
+                form.elements[name].value = value;
+            }
+            hint();
+            form.scrollIntoView();
+            form.elements.place.focus();
+        }
+
+        function shown(fact) {
+            const v = fact.value;
+            const clock = m => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+            const week = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+            return {
+                hours: () => `${clock(v.opens)}-${clock(v.closes)}`,
+                closed_days: () => v.closed.map(d => week[d]).join(", "),
+                shut: () => `${v.first} to ${v.last}`,
+                price: () => String(v.usd),
+                renamed: () => v.name,
+                no_transit: () => "",
+                gone: () => ""
+            }[fact.kind]();
+        }
+
+        async function remove(table, key) {
+            if (!confirm("Remove this for good?")) {
+                return;
+            }
+            await act(() => call("/api/review/delete", { table, key }));
+        }
+
+        async function load() {
+            const data = await call("/api/review");
+            document.getElementById("main").hidden = false;
+            document.getElementById("login").hidden = true;
+
+            document.getElementById("faults").replaceChildren(...data.faults.map(f => item(
+                [f.rule === "report" ? "Visitor" : f.rule, f.place, f.city, `${f.count} times, last ${f.seen}`].filter(Boolean).join(" · ") + `: ${f.note}`,
+                [
+                    ["Make a fact", () => edit({ place: f.place, city: f.city.split(",")[0], fault: f.key })],
+                    ["Dismiss", () => remove("fault", f.key)]
+                ]
+            )));
+            document.getElementById("facts").replaceChildren(...data.facts.map(f => item(
+                `${f.place}, ${f.city}: ${f.kind.replace("_", " ")} ${shown(f)}` +
+                    (f.expired ? " (EXPIRED, check it and approve again)" : f.expires ? ` (until ${f.expires})` : ""),
+                [
+                    ["Change", () => edit({ place: f.place, city: f.city, kind: f.kind, value: shown(f) })],
+                    ["Remove", () => remove("fact", f.key)]
+                ]
+            )));
+        }
+
+        async function act(work) {
+            status.textContent = "Working...";
+            try {
+                await work();
+                await load();
+                status.textContent = "";
+            } catch (error) {
+                status.textContent = error.message;
+            }
+        }
+
+        document.getElementById("login").addEventListener("submit", event => {
+            event.preventDefault();
+            act(async () => {});
+        });
+        form.addEventListener("submit", event => {
+            event.preventDefault();
+            act(async () => {
+                await call("/api/review/fact", Object.fromEntries(new FormData(form)));
+                form.reset();
+                hint();
+            });
+        });
+        form.elements.kind.addEventListener("change", hint);
+        hint();
+    </script>
+</body>
+</html>

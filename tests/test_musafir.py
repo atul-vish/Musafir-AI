@@ -2581,6 +2581,31 @@ def test_the_new_planner_builds_the_days_from_the_ais_places(replies, monkeypatc
     assert any("Suggest places" in p for p in replies["prompts"])
 
 
+def test_the_new_planner_uses_approved_facts_and_records_its_faults(replies, monkeypatch):
+    from musafir import agent, learn
+
+    async def approved(cities):
+        return [{"kind": "gone", "value": {}, "place": "Burj Khalifa", "city": "Dubai"}]
+
+    recorded = []
+
+    async def record(faults):
+        recorded.append(faults)
+
+    monkeypatch.setattr(agent, "NEW_PLANNER", True)
+    monkeypatch.setattr(learn, "approved", approved)
+    monkeypatch.setattr(learn, "record", record)
+    monkeypatch.delenv("GEOAPIFY_API_KEY", raising=False)
+    replies["day-by-day"][:] = [json.dumps({"places": [
+        {"name": "Burj Khalifa", "city": "Dubai", "lat": 25.197, "lon": 55.274},
+        {"name": "Dubai Mall", "city": "Dubai", "lat": 25.198, "lon": 55.279, "kind": "market"},
+    ]})]
+    state = plan("3 days in Dubai")
+    assert "Burj Khalifa" not in state["itinerary"] and "Dubai Mall" in state["itinerary"]
+    assert any("no longer exist: Burj Khalifa" in p for p in replies["prompts"])
+    assert len(recorded) == 2  # from the build and from the last check
+
+
 def test_the_new_planner_asks_again_and_says_so_when_there_are_no_places(replies, monkeypatch):
     from musafir import agent
 

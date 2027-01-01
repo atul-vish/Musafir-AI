@@ -3,16 +3,19 @@ import hashlib
 import json
 import logging
 import os
+import secrets
 import time
 import uuid
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Literal
+from urllib.parse import unquote
 from weakref import WeakValueDictionary
 
 import litellm  # noqa: F401 - slow to load, and ADK would wait for the first trip
 import uvicorn
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -21,10 +24,11 @@ from google.adk.runners import InMemoryRunner
 from google.adk.sessions import DatabaseSessionService
 from google.adk.sessions.base_session_service import GetSessionConfig
 from google.genai import types
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import text as sql
 from sqlalchemy.engine import make_url
 
+from musafir import learn
 from musafir.agent import root_agent
 from musafir.llm import OutOfRequests
 from musafir.tools import tavily
@@ -295,6 +299,83 @@ async def travel_planner(request: Request, body: TravelRequest):
         await asyncio.gather(*saving)
 
     return StreamingResponse(stream(), media_type="application/x-ndjson")
+
+
+class Report(BaseModel):
+    thread_id: str = Field(pattern=r"^user_[0-9a-f]{32}$")
+    note: str = Field(min_length=3, max_length=500)
+
+
+@app.post("/api/report")
+async def report_problem(request: Request, body: Report):
+    try:
+        session = await request.app.state.sessions.get_session(
+            app_name=APP_NAME, user_id=USER_ID, session_id=body.thread_id,
+            config=GetSessionConfig(num_recent_events=0),
+        )
+    except Exception:
+        logger.exception("Could not read the plan being reported")
+        session = None
+    cities = session.state.get("cities") or [] if session else []
+    if not await learn.report(body.note, cities, body.thread_id):
+        return JSONResponse(
+            status_code=503, content={"error": "The report could not be saved. Please try again later."}
+        )
+    return {"success": True}
+
+
+async def owner(x_review_password: str = Header("")):
+    """Only the owner may read or change what the app has learned."""
+    password = os.getenv("MUSAFIR_ADMIN_PASSWORD")
+    if not password:
+        raise HTTPException(404, "The review page is off. Set MUSAFIR_ADMIN_PASSWORD to turn it on.")
+    if not secrets.compare_digest(unquote(x_review_password).encode(), password.encode()):
+        await asyncio.sleep(1)  # slows down guessing
+        raise HTTPException(401, "Wrong password.")
+
+
+class Fact(BaseModel):
+    place: str
+    city: str
+    kind: str
+    value: str = ""
+    fault: str = ""
+
+
+class Removal(BaseModel):
+    table: Literal["fault", "fact"]
+    key: str
+
+
+def done(saved):
+    if saved is None or saved is False:
+        raise HTTPException(503, "The database could not be reached. Please try again.")
+    return saved
+
+
+@app.get("/review", response_class=HTMLResponse)
+async def review_page(request: Request):
+    return templates.TemplateResponse(request=request, name="review.html")
+
+
+@app.get("/api/review", dependencies=[Depends(owner)])
+async def review_lists():
+    return done(await learn.everything())
+
+
+@app.post("/api/review/fact", dependencies=[Depends(owner)])
+async def review_approve(body: Fact):
+    try:
+        done(await learn.approve(body.place, body.city, body.kind, body.value, body.fault))
+    except ValueError as error:
+        raise HTTPException(400, str(error))
+    return {"success": True}
+
+
+@app.post("/api/review/delete", dependencies=[Depends(owner)])
+async def review_delete(body: Removal):
+    done(await learn.delete(body.table, body.key))
+    return {"success": True}
 
 
 @app.get("/health")

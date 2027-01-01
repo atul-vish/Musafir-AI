@@ -10,6 +10,7 @@ from math import acos, degrees, radians, sin, tan
 from statistics import median
 from zoneinfo import ZoneInfo
 
+from . import learn
 from .checks import label_free
 from .costs import with_totals
 from .flights import clock, find_zone, read_time
@@ -883,9 +884,10 @@ def near_sights(hotels: list, places: list) -> list:
     return sorted(hotels, key=lambda h: max(20, away(h)))
 
 
-def build(state: dict, places: list) -> tuple[str, dict]:
+def build(state: dict, places: list, faults: list | None = None) -> tuple[str, dict]:
     """The finished plan with totals, and the positions of its places. A place
-    that the last check rejects is left out and the plan is made again."""
+    that the last check rejects is left out, noted in faults, and the plan is
+    made again."""
     from .checker import check
 
     start = None
@@ -927,6 +929,7 @@ def build(state: dict, places: list) -> tuple[str, dict]:
             if re.search(pattern, place["name"], re.I):
                 closes = hours.get("closes")
                 place.update(hours | ({"closes": closes[(start or date.today()).month - 1]} if isinstance(closes, list) else {}))
+    places = learn.apply(places, state.get("corrections") or [], start, days)
     state = state | {"live_hotels": near_sights(state.get("live_hotels") or [], places)}
     stay_in = set()  # towns that no day trip could reach
     for _ in range(6):
@@ -934,13 +937,16 @@ def build(state: dict, places: list) -> tuple[str, dict]:
         text, positions = schedule(shown, moved, start)
         plan = label_free(with_totals(text))
         lines = plan.splitlines()
-        wrong = {
-            p["name"]
+        rejected = [
+            (problem, p)
             for problem in check(state | {"places": positions}, plan)
             if problem.line is not None and problem.rule in ("R5", "R6", "R9", "R10", "R11")
             for p in places
             if p["name"] in lines[problem.line]
-        }
+        ]
+        wrong = {p["name"] for _, p in rejected}
+        if faults is not None:
+            faults.extend(learn.found([problem for problem, _ in rejected], plan, places, state.get("cities") or []))
         missed = {p["trip"] for p in moved if p.get("trip") and f"day trip to {p['trip']}" not in plan}
         stay_in |= missed
         if not wrong and not missed:

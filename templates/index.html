@@ -10,7 +10,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 
-    <link rel="stylesheet" href="/static/style.css?v=2">
+    <link rel="stylesheet" href="/static/style.css?v=3">
 </head>
 
 <body>
@@ -122,6 +122,10 @@
                 </div>
 
                 <div class="result-actions">
+                    <button class="copy-btn report-btn" aria-expanded="false" aria-controls="reportBox" onclick="toggleReport()">
+                        Report a problem
+                    </button>
+
                     <button class="copy-btn" onclick="copyResult()">
                         Copy
                     </button>
@@ -130,6 +134,13 @@
                         Download PDF
                     </button>
                 </div>
+            </div>
+
+            <div id="reportBox" class="report-box hidden">
+                <label for="reportInput">What is wrong in this plan? Name the place.</label>
+                <textarea id="reportInput" maxlength="500" placeholder="Example: The city museum is closed on Mondays."></textarea>
+                <button class="copy-btn" id="reportSend" onclick="sendReport()">Send report</button>
+                <span id="reportStatus" role="status"></span>
             </div>
 
             <div id="pdfContent" class="pdf-content">
@@ -155,7 +166,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
 
     <!-- Your Custom JS -->
-    <script src="/static/script.js?v=3"></script>
+    <script src="/static/script.js?v=4"></script>
 
 </body>
 </html>

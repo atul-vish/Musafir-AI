@@ -8,11 +8,54 @@ function setPrompt(text) {
 function newTrip() {
     currentThreadId = null;
     latestAnswerMarkdown = "";
+    toggleReport(false);
     localStorage.removeItem("travel_thread_id");
     document.getElementById("userInput").value = "";
     document.getElementById("resultSection").classList.add("hidden");
     hideError();
     document.getElementById("userInput").focus();
+}
+
+function toggleReport(open) {
+    const box = document.getElementById("reportBox");
+    const show = open ?? box.classList.contains("hidden");
+
+    box.classList.toggle("hidden", !show);
+    document.querySelector(".report-btn").setAttribute("aria-expanded", show);
+    document.getElementById("reportStatus").textContent = "";
+}
+
+async function sendReport() {
+    const input = document.getElementById("reportInput");
+    const status = document.getElementById("reportStatus");
+    const note = input.value.trim();
+
+    if (note.length < 3) {
+        status.textContent = "Please describe the problem.";
+        return;
+    }
+
+    const button = document.getElementById("reportSend");
+    button.disabled = true;
+
+    try {
+        const response = await fetch("/api/report", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ thread_id: currentThreadId, note: note })
+        });
+
+        if (!response.ok) {
+            throw new Error();
+        }
+
+        input.value = "";
+        status.textContent = "Thank you. We will check it.";
+    } catch {
+        status.textContent = "The report could not be sent. Please try again later.";
+    } finally {
+        button.disabled = false;
+    }
 }
 
 function setLoading(isLoading) {
@@ -21,7 +64,10 @@ function setLoading(isLoading) {
     const btnLoader = document.getElementById("btnLoader");
 
     sendBtn.disabled = isLoading;
-    document.querySelector(".copy-btn").disabled = isLoading;
+    document.querySelectorAll(".copy-btn").forEach(button => button.disabled = isLoading);
+    if (isLoading) {
+        toggleReport(false);
+    }
     document.querySelector(".download-btn").disabled = isLoading;
     // A reply still on its way would bring the old conversation back.
     document.getElementById("newTripBtn").disabled = isLoading;
@@ -185,7 +231,7 @@ function copyResult() {
 
     navigator.clipboard.writeText(text)
         .then(() => {
-            const copyBtn = document.querySelector(".copy-btn");
+            const copyBtn = document.querySelector(".copy-btn:not(.report-btn)");
             const oldText = copyBtn.textContent;
 
             copyBtn.textContent = "Copied!";
@@ -310,4 +356,4 @@ document.addEventListener("keydown", function(event) {
     if (event.ctrlKey && event.key === "Enter") {
         sendMessage();
     }
-});
+});

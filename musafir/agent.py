@@ -33,7 +33,7 @@ from google.adk import Agent, Context, Workflow
 from google.adk.workflow import JoinNode, RetryConfig, node
 from google.genai import types
 
-from . import facts, live, planner, tools
+from . import facts, learn, live, planner, tools
 from .budget import check_budget, read_budget, remove_claims
 from .checker import check, check_summary, mark
 from .checks import (
@@ -926,7 +926,8 @@ async def weather_agent(
 # ---------- Itinerary ----------
 
 
-def itinerary_prompt(
+async def itinerary_prompt(
+    ctx: Context,
     trip_request: str,
     flight_results: str,
     hotel_results: str,
@@ -949,10 +950,12 @@ def itinerary_prompt(
     start_date: str = "",
 ) -> str:
     start = live.trip_dates(start_date, days)[0]
-    if NEW_PLANNER and kept_places:
-        return planner.edit_prompt(change, kept_places, cities, start, days)
     if NEW_PLANNER:
-        return planner.prompt(trip_request, days, cities, weather_results, road, start)
+        ctx.state["corrections"] = await learn.approved(cities)  # read once for each plan
+        shut = learn.unavailable(ctx.state["corrections"], start, days or 5)
+        if kept_places:
+            return planner.edit_prompt(change, kept_places, cities, start, days) + shut
+        return planner.prompt(trip_request, days, cities, weather_results, road, start) + shut
     length = (
         f"\nThe trip is exactly {days} days: write Day 1 to Day {days}, "
         f"with the {'journey' if land else 'flight'} home on Day {days}."
@@ -1241,7 +1244,9 @@ async def corrected(ctx: Context, review: bool) -> str:
     """The itinerary with the flights, hotels, rides and totals put right."""
     if NEW_PLANNER:
         try:
-            itinerary, ctx.state["places"] = planner.build(ctx.state.to_dict(), ctx.state.get("candidates") or [])
+            faults = []
+            itinerary, ctx.state["places"] = planner.build(ctx.state.to_dict(), ctx.state.get("candidates") or [], faults)
+            await learn.record(faults)
         except Exception:  # never an error page for the visitor
             logger.exception("The new planner failed")
             return "> **⚠ The app could not build this plan.** Please send your request again."
@@ -1362,8 +1367,10 @@ async def live_results(ctx: Context, flights_loading: bool, hotels_loading: bool
 
 async def check_itinerary(ctx: Context) -> None:
     itinerary = await corrected(ctx, review=True)
+    faults = []
     try:
         problems = check(ctx.state.to_dict(), itinerary)
+        faults = learn.found(problems, itinerary, ctx.state.get("candidates") or [], ctx.state.get("cities") or [])
         itinerary = mark(itinerary, problems)
         print(f"Rule check: {len(problems)} problem(s)", *(f"{p.rule} day {p.day}: {p.text}" for p in problems), sep="\n  ")
         ctx.state["problems"] = [[p.rule, p.day, p.text] for p in problems]
@@ -1372,6 +1379,8 @@ async def check_itinerary(ctx: Context) -> None:
         itinerary = f"> **⚠ The app could not check this plan.** Look at its times and prices yourself.\n\n{itinerary}"
         ctx.state["problems"] = None
     ctx.state["itinerary"] = itinerary
+    if NEW_PLANNER:
+        await learn.record(faults)
 
 
 # ---------- Final answer ----------

@@ -614,3 +614,28 @@ footer {
     opacity: 0.5;
     cursor: default;
 }
+
+.report-box {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    align-items: flex-start;
+    margin-bottom: 16px;
+    padding: 16px;
+    background: var(--white);
+    color: var(--navy);
+    border-radius: var(--radius-md);
+}
+
+.report-box.hidden {
+    display: none;
+}
+
+.report-box textarea {
+    width: 100%;
+    min-height: 70px;
+    padding: 10px;
+    border: 1.5px solid var(--line);
+    border-radius: var(--radius-sm);
+    font: inherit;
+}

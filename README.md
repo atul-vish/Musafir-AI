@@ -96,6 +96,7 @@ Create a file named `.env` in the project folder, with one `KEY=value` line for 
 | `SERPAPI_API_KEY` | Optional. Real flight fares and hotel rates ([serpapi.com](https://serpapi.com), 250 free searches a month) |
 | `OPENWEATHER_API_KEY` | Weather |
 | `DATABASE_URL` | Saved plans. ADK creates its own tables on first use. |
+| `MUSAFIR_ADMIN_PASSWORD` | Optional. Turns on the `/review` page, see below. Use a long one. |
 | `MUSAFIR_MODEL`, `MUSAFIR_FAST_MODEL` | Optional. Other models, as [LiteLLM names](https://docs.litellm.ai/docs/providers). |
 
 **4. Run**
@@ -208,3 +209,12 @@ orders them, adds rides and meals, prices and checks the plan. With a free
 [Geoapify](https://www.geoapify.com/) key in `GEOAPIFY_API_KEY`, positions and
 opening hours come from the map and are kept in the database for 30 days.
 Without the setting, the app plans as before.
+
+## How the app learns
+
+The new planner (`MUSAFIR_PLANNER=new`) keeps the places its checker rejects, and
+visitors can send a note with **Report a problem**. Open `/review`, enter
+`MUSAFIR_ADMIN_PASSWORD`, and approve a fact such as a closing day. Every later
+trip to that city uses it. Nothing is used without your approval. Faults and
+reports are deleted after 90 days; hours and prices come back for review after
+six months.
