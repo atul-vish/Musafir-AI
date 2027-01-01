@@ -561,24 +561,29 @@ def by_airport(cities: list, airports: dict, message: str) -> list:
     return order
 
 
+async def ask_airports(ctx: Context, places: list) -> dict:
+    """{"name in lower case": IATA code} for the places the model knows one of."""
+    try:
+        reply = await ctx.run_node(
+            trip_retry,
+            node_input="Which airport with many flights do people use for each of these places? Take the nearest "
+            f"one where a place has none of its own.\n{'; '.join(places)}\n"
+            'Reply with ONLY a JSON object of the names without the country code and IATA codes, such as {"Kyoto": "KIX"}.',
+        )
+        found = json.loads(re.search(r"\{.*\}", reply, re.DOTALL).group())
+        return {name_of(town).lower(): code for town, code in found.items() if re.fullmatch(r"[A-Z]{3}", str(code))}
+    except Exception as error:
+        logger.warning("No airports for %s: %s", places, type(error).__name__)
+        return {}
+
+
 async def fix_order(ctx: Context, cities: list, airports: dict, message: str, keep: bool) -> tuple[list, dict]:
     """The cities so that the trip ends where the flight home leaves, and the
     airport of each. The fast model leaves out cities that have none of their own."""
     missing = [name_of(c) for c in cities if name_of(c).lower() not in airports]
     if missing and len(cities) > 1:
-        try:
-            reply = await ctx.run_node(
-                trip_retry,
-                node_input="Which airport with many flights do people use for each of these places? Take the nearest "
-                f"one where a place has none of its own.\n{'; '.join(c for c in cities if name_of(c) in missing)}\n"
-                'Reply with ONLY a JSON object of the names without the country code and IATA codes, such as {"Kyoto": "KIX"}.',
-            )
-            found = json.loads(re.search(r"\{.*\}", reply, re.DOTALL).group())
-            airports = airports | {
-                town.lower(): found[town] for town in missing if re.fullmatch(r"[A-Z]{3}", str(found.get(town)))
-            }
-        except Exception as error:
-            logger.warning("No airports for %s: %s", missing, type(error).__name__)
+        found = await ask_airports(ctx, [c for c in cities if name_of(c) in missing])
+        airports = airports | {town.lower(): found[town.lower()] for town in missing if town.lower() in found}
     if len(cities) > 1 and not keep:
         cities = by_airport(cities, airports, message)
     if cities and airports and name_of(cities[-1]).lower() not in airports:  # still unknown
@@ -598,7 +603,7 @@ def ride_home(cities: list, airports: dict, airport_ride: int) -> int:
 # ---------- Flights ----------
 
 
-def flight_prompt(trip_request: str, home: str, cities: list, arrivals: list) -> str:
+def flight_prompt(trip_request: str, home: str, cities: list, arrivals: list, start: str = "", fare: str = "") -> str:
     legs = ""
     if home and len(arrivals) > 1:
         stops = [home, *map(name_of, arrivals)]
@@ -609,7 +614,7 @@ def flight_prompt(trip_request: str, home: str, cities: list, arrivals: list) ->
             + "\n".join(f"{a} to {b}: <time> h <minutes> min" for a, b in pairs)
             + "\n"
         )
-    return f"""
+    prompt = f"""
 User Query:
 {trip_request}
 
@@ -637,6 +642,15 @@ Strict rules:
 - Keep the whole answer under 200 words, plain text or a short table — no
   extra sections beyond the 7 points above.
 """
+    if not fare:
+        return prompt
+    # The plan has its own fare and its own way between the cities.
+    prompt = prompt.replace("5. Estimated airfare range", f"5. Estimated airfare: write exactly \"{fare}\"")
+    return prompt + (
+        "Write only about the flight from home and the flight back. The app plans how to get between the "
+        "cities, so name no flight, train or ferry between them."
+        + (f"\nThe trip starts on {start}: judge the season and peak prices by that date." if start else "")
+    )
 
 
 flight_agent = llm_agent(
@@ -694,6 +708,15 @@ async def flights(
                         f"\n\n{home} to {first}: about {hours}" if hours else ""
                     )
                     return
+            if not found:  # one wrong code is enough for no fare at all
+                right = await ask_airports(ctx, [home, *dict.fromkeys([name_of(arrivals[0]), last])])
+                again = [right.get(name.lower()) for name in (home, first, last)]
+                if all(again) and again != codes:
+                    airports.update({name.lower(): code for name, code in zip((home, first, last), again)})
+                    ctx.state["airports"] = dict(airports)
+                    found = await live.flights(
+                        *again, start, end, currency, adults, ride=ride_home(cities, airports, airport_ride),
+                    )
             if found:
                 ctx.state["live_flight"] = found | {"return_from": last}
                 ctx.state["flight_results"] = live.flight_section(
@@ -702,7 +725,12 @@ async def flights(
                 return
     ctx.state["flight_results"] = await ctx.run_node(
         flight_agent,
-        node_input=flight_prompt(trip_request, home, cities, arrivals),
+        node_input=flight_prompt(
+            trip_request, home, cities, arrivals, start_date,
+            f"{currency} {round(2 * planner.FARE * 2000 * planner.PER_USD[currency] * adults):,} for "
+            f"{adults} adult{'s' * (adults > 1)}, the figure the plan counts"
+            if NEW_PLANNER and home and currency in planner.PER_USD else "",
+        ),
     )
 
 

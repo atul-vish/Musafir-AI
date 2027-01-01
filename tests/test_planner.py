@@ -435,14 +435,14 @@ def way(a, b, by, minutes, usd):
 
 def test_an_island_is_reached_by_ferry_or_by_air_and_never_by_train():
     ferry = tour(*GREECE, [way("Athens", "Santorini", "ferry", 300, 60)])[1]
-    assert "| Ferry Athens → Santorini, arrives about 14:00 | 10560 |" in ferry and "Lunch on the way" in ferry
+    assert "| Ferry Athens → Santorini, arrives about 15:00 | 10560 |" in ferry and "Lunch on the way" in ferry
     assert "Flight: Athens to Santorini" in tour(*GREECE, [way("Athens", "Santorini", "flight", 50, 80)])[1]
     assert "Train" not in tour(*GREECE)[1]  # the AI did not say
 
 
 def test_an_ordinary_train_takes_the_time_the_ai_gives():
     plan = tour(["London,GB", "Edinburgh,GB"], [[51.51, -0.13], [55.95, -3.19]], [way("London", "Edinburgh", "train", 270, 90)])[1]
-    assert "Train London → Edinburgh, arrives about 13:30" in plan
+    assert "Train London → Edinburgh, arrives about 14:10" in plan
 
 
 @pytest.mark.parametrize("ride", [
@@ -832,3 +832,38 @@ def test_no_tip_promises_warm_evenings_in_the_cool_months():
     assert cool_season("2027-03-01", at(37.9)) and cool_season("2027-07-01", at(-33.9))
     assert not cool_season("2027-07-01", at(37.9)) and not cool_season("2027-01-01", at(-33.9))
     assert not cool_season("2027-03-01", at(1.3)) and not cool_season("", at(37.9))
+
+
+def greek(days=5, **state):
+    base = trip(0)[1] | {"cities": ["Athens,GR", "Santorini,GR"], "days": days, "live_hotels": [], "live_flight": None,
+                         "land": None, "home": "Delhi", "start_date": "2027-03-01", "user_message": "a trip", "trip_request": "a trip",
+                         "rides": [{"ends": ["athens", "santorini"], "by": "ferry", "minutes": 300, "usd": 45}]}
+    return base | state
+
+
+def spots(*names):
+    return planner.read(json.dumps({"places": [
+        {"name": n, "city": c, "lat": 37.97 if c == "Athens" else 36.42, "lon": 23.73 if c == "Athens" else 25.43}
+        for n, c in names]}), ["Athens,GR", "Santorini,GR"])
+
+
+def test_a_ferry_has_a_ride_to_the_port_and_one_from_it():
+    plan_ = planner.build(greek(), spots(("Old Fort", "Athens"), ("Hill Church", "Santorini")))[0]
+    day = next(d for d in plan_.split("**Day ") if "Athens → Santorini" in d)
+    assert 0 < day.find("to the port") < day.find("Ferry Athens") < day.find("from the port to the hotel") < day.find("Check-in at hotel")
+
+
+def test_a_temple_keeps_winter_hours_and_a_shut_beach_is_left_out():
+    places = spots(("Temple of Olympian Zeus", "Athens"), ("Red Beach", "Santorini"), ("Hill Church", "Santorini"))
+    plan_ = planner.build(greek(), places)[0]
+    assert "Red Beach" not in plan_ and "Olympian Zeus" in plan_
+    assert next(p for p in places if "Zeus" in p["name"])["closes"] == 17 * 60
+    # Another Red Beach stays.
+    crimea = planner.read(json.dumps({"places": [{"name": "Red Beach", "city": "Panjin", "lat": 40.9, "lon": 121.8}]}), ["Panjin,CN"])
+    assert "Red Beach" in planner.build(greek(cities=["Panjin,CN"], rides=[]), crimea)[0]
+
+
+def test_one_village_is_one_outing():
+    names = [p["name"] for p in spots(("Oia Village", "Santorini"), ("Santorini Sunset at Oia", "Santorini"),
+                                      ("Oia Castle", "Santorini"), ("Plaka District", "Athens"), ("Plaka Neighborhood Walk", "Athens"))]
+    assert names == ["Santorini Sunset at Oia", "Oia Castle", "Plaka District"]

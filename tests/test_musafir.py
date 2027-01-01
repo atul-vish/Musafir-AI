@@ -2752,3 +2752,43 @@ def test_the_trip_ends_where_the_flight_home_leaves(replies, monkeypatch, names,
     assert agent.flies_from(order, state["airports"]) == order[-1].split(",")[0]
     assert state["airports"][order[-1].split(",")[0].lower()] == home_from
     assert f"Flight: {order[-1].split(',')[0]} to Delhi" in state["itinerary"]
+
+
+def test_a_wrong_airport_code_is_asked_for_again(replies, monkeypatch):
+    from musafir import agent
+
+    monkeypatch.setattr(agent, "NEW_PLANNER", True)
+    monkeypatch.delenv("GEOAPIFY_API_KEY", raising=False)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    asked = []
+
+    async def flights(home, there, back, start, end, currency, adults, ride=0):
+        asked.append(back)
+        if back != "JTR":
+            return None
+        one = {"time": "09:00", "shift": 485, "duration": 600, "airlines": "A", "numbers": "A1", "stops": [], "from": "DEL", "to": "ATH",
+               "from_name": "", "to_name": "", "date": f"{start:%d %b %Y}"}
+        return {"price": 158000, "currency": currency, "adults": adults, "out": one, "back": one | {"from": "JTR", "to": "DEL", "date": f"{end:%d %b %Y}"}}
+
+    async def hotels(*args, **kwargs):
+        return []
+
+    monkeypatch.setattr(agent.live, "enabled", lambda: True)
+    monkeypatch.setattr(agent.live, "flights", flights)
+    monkeypatch.setattr(agent.live, "hotels", hotels)
+    first = {"request": "a week", "city": "Athens,GR", "days": 6, "from_city": "Delhi,IN", "cities": ["Athens,GR", "Santorini,GR"],
+             "currency": "INR", "airports": {"Delhi": "DEL", "Athens": "ATH", "Santorini": "THR"}}
+    replies["JSON"][:] = [json.dumps(first), json.dumps({"Delhi": "DEL", "Athens": "ATH", "Santorini": "JTR"})]
+    replies["day-by-day"][:] = [json.dumps({"places": [{"name": "Old Fort", "city": "Athens", "lat": 37.97, "lon": 23.73}]})]
+    state = plan("Plan a 6 days Greece trip from Delhi")
+    assert asked == ["THR", "JTR"] and state["airports"]["santorini"] == "JTR"
+    assert "Google Flights" in state["flight_results"]
+
+
+def test_without_live_fares_the_flight_text_has_the_plans_figure():
+    from musafir.agent import flight_prompt
+
+    args = ("Greece", "Delhi", ["Athens,GR", "Santorini,GR"], ["Athens,GR"])
+    text = flight_prompt(*args, "2027-03-01", "INR 84,480 for 2 adults, the figure the plan counts")
+    assert 'write exactly "INR 84,480' in text and "no flight, train or ferry between them" in text and "2027-03-01" in text
+    assert "Estimated airfare range" in flight_prompt(*args)

@@ -55,6 +55,7 @@ FAST_RAIL = re.compile(r",(?:JP|CN|FR|ES|IT|KR|DE)$")
 # How the AI may say that people travel between two cities: the word in the plan
 # and the most km/h in a straight line, to catch a time that cannot be true.
 BETWEEN = {"train": ("Train", 300), "bus": ("Bus", 100), "ferry": ("Ferry", 80), "car": ("Private car", 100), "flight": ("Flight", 900)}
+STATION = {"train": 0.03, "bus": 0.03, "ferry": 0.07}  # ports are farther out
 UNKNOWN = "Transfer"  # nobody said how
 SLOW_TRAIN = 450  # km by road. Farther takes all day on an ordinary train, so people fly.
 SAFARI = re.compile(r"(?i)\bdesert\b.{0,20}?\bsafari\b")
@@ -73,6 +74,7 @@ HOURS = {
     r"tokyo national museum": {"closed": [0]},
     r"kyoto railway museum": {"closed": [2]},
     r"museum of (?:prehistoric )?thera": {"closes": 15 * 60 + 30},  # all year
+    r"olympian zeus": {"opens": 8 * 60, "closes": [1020] * 3 + [1200] * 7 + [1020] * 2},
     r"ancient th[ei]ra": {"usd": 11, "opens": 8 * 60 + 30, "closes": 15 * 60 + 30, "closed": [2]},  # EUR 10
     r"chinatown heritage cent": {"usd": 19, "opens": 10 * 60, "closes": 19 * 60},  # SGD 25, reopened 2025
     r"\bwat arun\b": {"usd": 6, "closes": 18 * 60},  # THB 200
@@ -83,7 +85,9 @@ HOURS = {
     r"shinjuku gyoen": {"opens": 9 * 60, "closes": [990] * 3 + [1080] * 6 + [990] * 3, "closed": [0]},
 }
 # Shut for a while: the first and last day of the closure.
-SHUT = {r"miraikan|emerging science": (date(2026, 10, 1), date(2027, 4, 22))}
+SHUT = {r"miraikan|emerging science": (date(2026, 10, 1), date(2027, 4, 22)),
+        # The path is shut for rockfall since February 2025, with no date to reopen.
+        r"\bred beach\b.*santorini": (date(2025, 2, 1), date(2027, 12, 31))}
 
 
 def stated(item: dict, opens: int, closes: int) -> tuple[int, int, list]:
@@ -290,6 +294,24 @@ def read_rides(reply: str) -> list:
     ]
 
 
+# Words that do not make it another place.
+SAME = {"the", "at", "in", "of", "from", "sunset", "sunrise", "view", "viewing", "viewpoint", "watching",
+        "village", "town", "district", "neighbourhood", "neighborhood", "walk", "stroll"}
+
+
+def one_each(places: list) -> list:
+    """"Oia Village" and "Sunset at Oia" are one outing. The one at sunset stays."""
+    def core(place: dict) -> tuple:
+        words = set(re.findall(r"\w+", place["name"].lower())) - SAME
+        return place["city"], frozenset(words - {place["city"].split(",")[0].strip().lower()})
+
+    best = {}
+    for place in sorted(places, key=lambda p: "sunset" not in p["name"].lower()):
+        if core(place)[1]:
+            best.setdefault(core(place), place)
+    return [p for p in places if not core(p)[1] or best[core(p)] is p]
+
+
 def read(reply: str, cities: list) -> list:
     """The places of the AI's reply that are complete enough to plan with."""
     found = re.search(r"\{.*\}", reply or "", re.S)
@@ -327,6 +349,7 @@ def read(reply: str, cities: list) -> list:
             "inside": next((whole for part, whole in INSIDE.items() if re.search(part, name, re.I)), str(item.get("inside") or "")),
             "taxi": item.get("transit") is False or bool(re.search(NO_TRANSIT, name, re.I)),
         })
+    places = one_each(places)
     # One visit for a place and what is inside it on the same ticket.
     return [p for p in places if not (len(p["inside"]) > 3 and any(
         p["inside"].lower() in q["name"].lower() and q is not p and q["city"] == p["city"] and not q["inside"] for q in places
@@ -764,6 +787,11 @@ def schedule(state: dict, places: list, start: date | None) -> tuple[str, dict]:
                 ahead = trip.later(before, city)
                 if by != "flight":
                     minutes = hours + ahead
+                    off = STATION.get(by)  # degrees to the station or port; none for a car
+                    if off:
+                        old = centre(trip, before, places)
+                        row, walk, cost = ride(trip, old, [old[0] + off, old[1]], f"to the {'port' if by == 'ferry' else 'station'}")
+                        free = day.add(free, row, cost) + walk + 20
                     day.add(free, f"{BETWEEN[by][0] if by else UNKNOWN} {name(before)} → {name(city)}, arrives about {clock(min(free + minutes, 1439))}", trip.money(usd))
                     if free + minutes > 13 * 60 + 30:
                         day.add(12 * 60 + 30, "Lunch on the way", trip.meal("lunch"))
@@ -771,7 +799,11 @@ def schedule(state: dict, places: list, start: date | None) -> tuple[str, dict]:
                     if free + minutes > 20 * 60 + 30:
                         day.add(19 * 60 + 30, "Dinner on the way", trip.meal("dinner"))
                         day.dinner = True
-                    free = settle(trip, day, free + minutes)
+                    free += minutes
+                    if off:
+                        row, walk, cost = ride(trip, base, [base[0] + off, base[1]], f"from the {'port' if by == 'ferry' else 'station'} to the hotel")
+                        free = day.add(free + 15, row, cost) + walk
+                    free = settle(trip, day, free)
                 else:
                     mode, minutes, cost = airport(trip, before, "")
                     early = 120 if before.rpartition(",")[2] == city.rpartition(",")[2] else 180
@@ -866,7 +898,7 @@ def build(state: dict, places: list) -> tuple[str, dict]:
         start = trip_dates(state.get("start_date"), state.get("days"))[0]
     if start:
         places = [p for p in places if not any(
-            first <= start + timedelta(days=(state.get("days") or 5) - 1) and start <= last and re.search(pattern, p["name"], re.I)
+            first <= start + timedelta(days=(state.get("days") or 5) - 1) and start <= last and re.search(pattern, f"{p['name']}, {p['city']}", re.I)
             for pattern, (first, last) in SHUT.items()
         )]
     if start:  # outdoor pools are shut in the cold months, north and south
