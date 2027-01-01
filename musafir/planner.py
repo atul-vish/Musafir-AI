@@ -75,6 +75,7 @@ HOURS = {
     r"tokyo national museum": {"closed": [0]},
     r"kyoto railway museum": {"closed": [2]},
     r"museum of (?:prehistoric )?thera": {"closes": 15 * 60 + 30},  # all year
+    r"\bain dubai\b": {"usd": 40, "opens": 10 * 60, "closes": 21 * 60},  # AED 145
     r"olympian zeus": {"opens": 8 * 60, "closes": [1020] * 3 + [1200] * 7 + [1020] * 2},
     r"ancient th[ei]ra": {"usd": 11, "opens": 8 * 60 + 30, "closes": 15 * 60 + 30, "closed": [2]},  # EUR 10
     r"chinatown heritage cent": {"usd": 19, "opens": 10 * 60, "closes": 19 * 60},  # SGD 25, reopened 2025
@@ -871,17 +872,21 @@ def breakfast(trip: Trip, city: str) -> str:
 
 def near_sights(hotels: list, places: list) -> list:
     """The hotels with those close to the sights of their city first, so that the
-    nights are not spent by a far airport. The order is otherwise kept."""
+    days are not spent riding in. The order is otherwise kept."""
     def away(hotel: dict) -> float:
         city = hotel["city"].split(",")[0].strip().lower()
-        spots = [p["at"] for p in places if p["city"].split(",")[0].strip().lower() == city]
-        if not (spots and hotel.get("at")):
-            return 0
-        middle = [sorted(at[i] for at in spots)[len(spots) // 2] for i in (0, 1)]
-        return road_km(middle, hotel["at"])
+        # The ride to each sight. A safari fetches people from any hotel.
+        rides = [road_km(hotel["at"], p["at"]) for p in places
+                 if p["city"].split(",")[0].strip().lower() == city and p.get("kind") != "safari"] if hotel.get("at") else []
+        return sum(rides) / len(rides) if rides else 0
 
-    # Anything within 20 km is near enough; beyond that the nearest wins.
-    return sorted(hotels, key=lambda h: max(20, away(h)))
+    far = {id(h): away(h) for h in hotels}
+    best = {}
+    for h in hotels:
+        if far[id(h)]:
+            best[h["city"]] = min(far[id(h)], best.get(h["city"], far[id(h)]))
+    # Up to 3 km more on the average ride is not worth another hotel.
+    return sorted(hotels, key=lambda h: max(far[id(h)], best.get(h["city"], 0) + 3))
 
 
 def build(state: dict, places: list, faults: list | None = None) -> tuple[str, dict]:

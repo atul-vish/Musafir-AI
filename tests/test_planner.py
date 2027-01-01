@@ -867,3 +867,25 @@ def test_one_village_is_one_outing():
     names = [p["name"] for p in spots(("Oia Village", "Santorini"), ("Santorini Sunset at Oia", "Santorini"),
                                       ("Oia Castle", "Santorini"), ("Plaka District", "Athens"), ("Plaka Neighborhood Walk", "Athens"))]
     assert names == ["Santorini Sunset at Oia", "Oia Castle", "Plaka District"]
+
+
+def test_the_hotel_near_most_sights_is_chosen_also_when_none_is_far():
+    # A live Dubai run: sights in two groups, with the middle of them near neither.
+    spots = [(25.1972, 55.2744), (25.1995, 55.2797), (25.1951, 55.2752), (25.2634, 55.293), (25.2637, 55.297),
+             (25.185, 55.2235), (25.1413, 55.1854), (25.0879, 55.146), (25.08, 55.1238), (25.2514, 55.3216),
+             (25.118, 55.2004), (25.1174, 55.1981), (25.0597, 55.2446), (25.0725, 55.307), (25.0774, 55.1375),
+             (25.1419, 55.2256), (25.2637, 55.3001), (25.2105, 55.274)]
+    places = [{"city": "Dubai,AE", "at": list(at)} for at in spots]
+    hotels = [{"name": name, "city": "Dubai", "at": at} for name, at in
+              (("Far", [25.0376, 55.184]), ("Central", [25.2333, 55.321]))]
+    assert planner.near_sights(hotels, places)[0]["name"] == "Central"
+    # A little farther is not worth another hotel.
+    close = [{"name": "First", "city": "Dubai", "at": [25.22, 55.28]}, {"name": "Second", "city": "Dubai", "at": [25.2, 55.275]}]
+    assert planner.near_sights(close, places[:3])[0]["name"] == "First"
+
+
+def test_ain_dubai_is_not_visited_before_it_opens():
+    places = planner.read(json.dumps({"places": [{"name": "Ain Dubai", "city": "Dubai", "lat": 25.08, "lon": 55.124,
+                                                   "opens": "09:00", "closes": "17:30"}]}), ["Dubai,AE"])
+    planner.build(greek(cities=["Dubai,AE"], rides=[]), places)
+    assert places[0]["opens"] == 10 * 60 and places[0]["closes"] == 21 * 60
