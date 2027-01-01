@@ -1,8 +1,8 @@
-<h1 align="center">✈️ Musafir AI</h1>
+<h1 align="center">Musafir AI</h1>
 
 <p align="center">
-<strong>A multi-agent travel planner that lets the LLM suggest and makes code decide.</strong><br>
-Type one sentence. Get flights, hotels, weather and a priced, rule-checked, day-by-day plan.
+<strong>A multi-agent travel planner where the LLM suggests places and ordinary code plans the trip.</strong><br>
+Describe a trip in one sentence and it finds flights and hotels, checks the weather and writes a priced plan for each day.
 </p>
 
 <p align="center">
@@ -27,39 +27,39 @@ Type one sentence. Get flights, hotels, weather and a priced, rule-checked, day-
 
 ## Why this exists
 
-Ask an LLM for an itinerary and it reads well, but the details break: costs that
-do not add up, a museum on its closing day, a flight that lands before it could,
-a hotel in the wrong city. Better prompts reduce these mistakes. They do not
-remove them.
+LLM itineraries read well until you check the details. Earlier versions of this
+app added up costs wrongly and sent people to museums on closing day. Once the
+model gave Tehran's airport code for Santorini, so the flight search found
+nothing. Better prompts helped a little, but the same kinds of mistakes kept
+coming back.
 
-Musafir AI splits the work instead. Language models do what they are good at:
-understanding the request, suggesting places and writing the summary. Ordinary
-Python does the rest: ordering the days, travel times, opening hours, time
-zones, prices and totals. A separate checker then reads the finished plan
+So the model now has a smaller job. It reads the request, suggests places and
+writes the summary. Python works out the order of the days, the travel times and
+what everything costs. When the plan is finished, a separate checker tests it
 against 16 rules and marks any row that breaks one.
 
 ## Features
 
-- **One sentence in, a full plan out.** It reads the cities, dates, budget,
-  number of travellers and way of travelling from plain text.
-- **Live prices.** Flight fares and hotel rates come from Google Flights and
-  Google Hotels through SerpApi. Without a key, or if a search fails, the plan
-  uses estimates and says so.
-- **Real places.** Positions and opening hours are confirmed on
-  OpenStreetMap data through Geoapify, and cached for 30 days.
-- **More than flights.** It plans multi-city and multi-country trips, trains and
-  buses for short domestic trips, and road trips with overnight stops.
-- **Follow-ups.** "Swap Ueno Park for Shinjuku Gyoen" changes that place and
-  keeps the rest of the trip. "Make it cheaper" plans the trip again.
-- **Streaming.** Each section appears on the page as soon as it is ready.
-- **Learns under supervision.** Checker faults and visitor reports go to a
-  review page. A correction is used only after the owner approves it.
-- **Copy and PDF export** from the results page.
+- Reads the cities, dates, budget and number of travellers from a plain sentence,
+  along with how you want to travel.
+- Gets flight fares and hotel rates from Google Flights and Google Hotels through
+  SerpApi. If there is no key or a search fails, the plan uses estimates and
+  says so.
+- Looks up places and their opening hours in OpenStreetMap data through Geoapify,
+  and keeps the answers for 30 days.
+- Handles trips with several cities or countries. Short domestic trips can go by
+  train or bus, and road trips get overnight stops.
+- Takes follow-ups. "Swap Ueno Park for Shinjuku Gyoen" changes that one place,
+  while "make it cheaper" plans the trip again.
+- Shows each section as soon as it is ready. You can copy the finished plan or
+  save it as a PDF.
+- Collects mistakes on a review page. The owner decides which corrections later
+  trips should use.
 
 ## Architecture
 
-The agents and the code steps between them form one Google ADK `Workflow`,
-defined in [`musafir/agent.py`](musafir/agent.py).
+Everything runs in one Google ADK `Workflow`, defined in
+[`musafir/agent.py`](musafir/agent.py).
 
 ```mermaid
 flowchart TD
@@ -84,25 +84,26 @@ flowchart TD
     class T,F,H,I,A llm
 ```
 
-Blue boxes can call an LLM. Slanted boxes are plain code. The diagram shows the
-app with `MUSAFIR_PLANNER=new`, described under [Planner modes](#planner-modes).
+The blue boxes can call an LLM and the slanted ones are plain code. This is how
+the app runs with `MUSAFIR_PLANNER=new` (see [Planner modes](#planner-modes)).
 
 | Step | Model | What it does |
 |---|---|---|
-| **trip_agent** | `gpt-oss-20b` | Turns the message into structured trip data. If its reply is unusable, the main model reads the message again. |
-| **Flights** | `gpt-oss-120b`, only without live fares | Finds the fare and times. Code works out the landing times across time zones. |
-| **Hotels** | `gpt-oss-20b`, only without live rates | Finds places to stay. The fallback uses a Tavily web search over MCP. |
-| **Weather** | None | Formats the OpenWeather forecast. |
-| **itinerary_agent** | `gpt-oss-120b` | Suggests places as JSON. It does not write the itinerary. |
-| **Fact store** | None | Confirms each place on the map. A place the map does not know keeps the model's details. |
-| **Planner** | None | Builds the days and prices every row. The same input always gives the same plan. |
-| **Checker** | None | Tests the finished plan and marks the rows that fail. |
-| **final_agent** | `gpt-oss-20b` | Writes the summary. Code removes sentences about sights the plan does not have. |
+| `trip_agent` | `gpt-oss-20b` | Turns the message into structured trip data. If its reply is unusable, the main model reads the message again. |
+| Flights | `gpt-oss-120b`, only without live fares | Finds the fare and times. Code works out the landing times across time zones. |
+| Hotels | `gpt-oss-20b`, only without live rates | Finds places to stay. The fallback uses a Tavily web search over MCP. |
+| Weather | None | Formats the OpenWeather forecast. |
+| `itinerary_agent` | `gpt-oss-120b` | Suggests places as JSON. It does not write the itinerary. |
+| Fact store | None | Confirms each place on the map. A place the map does not know keeps the model's details. |
+| Planner | None | Builds the days and prices every row. The same input always gives the same plan. |
+| Checker | None | Tests the finished plan and marks the rows that fail. |
+| `final_agent` | `gpt-oss-20b` | Writes the summary. Code removes sentences about sights the plan does not have. |
 
 ### Design decisions
 
-**The checker shares no code with the planner.** It reads the finished plan as
-a traveller would, so one mistake cannot hide in both. It covers:
+The checker shares no code with the planner. It reads the finished plan the way a
+traveller would, so a bug in the planner is not repeated in the check. These are
+the rules:
 
 | Rules | Subject |
 |---|---|
@@ -113,23 +114,24 @@ a traveller would, so one mistake cannot hide in both. It covers:
 | R12, R13 | Meals, and rest after long drives |
 | R14 to R16 | The plan matches the request, the forecast and its own summary |
 
-The checker warns. It does not hide a plan or quietly rewrite it.
+A plan that breaks a rule is still shown, with the bad rows marked. I would rather
+show a warning than hide a plan that is mostly fine.
 
-**A failed service should not fail the plan.** If a flight, hotel, weather or
-map lookup fails, the plan goes on without it. If the fast model's daily quota runs out, the main model takes over. Per-minute rate limits
-are waited out for as long as Groq asks.
+If a flight, hotel, weather or map lookup fails, the plan carries on without it.
+When the fast model's daily quota runs out, the main model takes over. Groq's
+per-minute limits only mean a wait, and the app waits as long as Groq asks.
 
-**People approve what the app learns.** Model output and visitor reports never
-become facts by themselves.
+The app does not learn by itself. Someone has to approve a correction on the
+review page before any trip uses it.
 
 ### Planner modes
 
 | `MUSAFIR_PLANNER` | Behaviour |
 |---|---|
-| `new` (recommended) | The model suggests places and code builds the plan, as described above. |
-| Not set (default) | The older pipeline. The model writes the itinerary, then code and a second model correct it. |
+| `new` (recommended) | The model suggests places and code builds the plan, as above. |
+| Not set (default) | The older way: the model writes the itinerary, then code and a second model correct it. |
 
-Swapping places in a saved plan and the fact store need `new`.
+You need `new` to swap places in a saved plan or to use the fact store.
 
 ### Tech stack
 
@@ -191,7 +193,7 @@ Open http://127.0.0.1:8002 and try:
 
 > Plan a 5-day trip to Dubai from Delhi
 
-Later messages continue the same trip until you press **New trip**.
+Whatever you type next continues the same trip, until you press **New trip**.
 
 ## Configuration
 
@@ -224,8 +226,8 @@ curl -N http://127.0.0.1:8002/api/travel \
   -d '{"message": "Plan a 5-day trip to Dubai from Delhi", "thread_id": null}'
 ```
 
-The response is newline-delimited JSON. Sections arrive as they are finished,
-and the last line holds the complete plan. This example is shortened:
+The response has one JSON object per line. Each section is sent when it is
+finished, and the last line has the whole plan. Shortened, it looks like this:
 
 ```json
 {"section": "weather_results", "text": "..."}
@@ -241,12 +243,12 @@ empty message or one over 2,000 characters gets a `400`.
 
 ## Reviewing what the app learns
 
-1. The new planner saves what its checker rejects, and visitors can use
-   **Report a problem** under a plan.
+1. The new planner saves what its checker rejects, and visitors can press
+   **Report a problem** on a plan.
 2. Open `/review` and enter `MUSAFIR_ADMIN_PASSWORD`.
 3. Approve a correction, such as opening hours, a closing day or a ticket price.
 
-Later trips to that city use it. Faults and reports are deleted after 90 days.
+Later trips to that city will use it. Faults and reports are deleted after 90 days.
 Approved hours and prices come back for review after about six months.
 
 ## Deployment
@@ -280,8 +282,9 @@ pip install pytest
 python -m pytest tests
 ```
 
-The suite needs no API keys or database. [GitHub Actions](.github/workflows/tests.yml)
-runs it on every push and pull request.
+You can run the tests without API keys or a database.
+[GitHub Actions](.github/workflows/tests.yml) also runs them on every push and
+pull request.
 
 ## Project structure
 
@@ -318,24 +321,23 @@ Musafir-AI/
 
 ## Limitations
 
-- **It plans, it does not book.** Prices change, so check them before you pay.
-- **Some costs are estimates.** Train, food and ticket prices are not live, and
-  neither are flights between the cities of a trip.
-- **Opening hours can be wrong** where the map has none, because the app then
-  relies on the model or on usual hours for that kind of place.
-- **The forecast covers only the next few days,** so it may not reach your
+- It does not book anything, and prices change, so check them before you pay.
+- Train, food and ticket prices are estimates. So are flights between the cities
+  of a trip.
+- Opening hours can be wrong. Where the map has none, the app falls back on the
+  model or on usual hours for that kind of place.
+- The forecast only covers the next few days, which often won't reach your
   travel dates.
-- **Road distances are approximate:** 1.3 times the straight line.
-- **Free API quotas limit throughput.** Groq's rate limits can slow a plan
-  down. The app has not been load tested.
-- **There are no user accounts.** Anyone who has a trip's `thread_id` can
-  continue it.
+- Road distances are rough: 1.3 times the straight line.
+- I have not load tested it, and Groq's free limits can slow a plan down.
+- There are no user accounts. Anyone who has a trip's `thread_id` can continue it.
 
 ## Contributing
 
-Issues and pull requests are welcome. For a wrong plan, include the exact
-request and the row that is wrong. For a code change, add a test that fails
-without it, and check that the fix also holds for another country and season.
+Issues and pull requests are welcome. If a plan came out wrong, paste the exact
+request and the row that is wrong. If you change code, add a test that fails
+without your change, and try the fix on another country and season too. A fix for
+Tokyo in January can easily break Athens in July.
 
 ## Acknowledgements
 
@@ -344,4 +346,4 @@ contributors, powered by [Geoapify](https://www.geoapify.com/).
 
 ## License
 
-Released under the [MIT License](LICENSE).
+[MIT](LICENSE)
