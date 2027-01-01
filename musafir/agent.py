@@ -27,7 +27,7 @@ import asyncio
 import json
 import logging
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from google.adk import Agent, Context, Workflow
 from google.adk.workflow import JoinNode, RetryConfig, node
@@ -35,7 +35,7 @@ from google.genai import types
 
 from . import facts, learn, live, planner, tools
 from .budget import check_budget, read_budget, remove_claims
-from .checker import check, check_summary, mark
+from .checker import check, check_summary, fix_dates, mark
 from .checks import (
     add_fares,
     drop_pass_advice,
@@ -1406,7 +1406,15 @@ def cool_season(start_date: str, places: list) -> bool:
     return int(month[1]) not in ((6, 7, 8, 9) if latitudes[0] > 0 else (12, 1, 2, 3))
 
 
-def summary_prompt(trip_request: str, itinerary: str, weather_results: str) -> str:
+def trip_span(start_date: str, itinerary: str) -> tuple[date, date]:
+    """The plan's first day and the day the traveller leaves for home."""
+    days = len(day_headings(itinerary).splitlines()) or 1
+    first = live.trip_dates(start_date, days)[0]
+    return first, first + timedelta(days=days - 1)
+
+
+def summary_prompt(trip_request: str, itinerary: str, weather_results: str, start_date: str = "") -> str:
+    first, last = trip_span(start_date, itinerary)
     later = re.search(r"Your trip starts on (\d+ \w+ \d+)", weather_results)
     if later:  # today's forecast says nothing about those dates
         weather_results = f"No forecast yet. The trip starts on {later[1]}, so go by the usual season then."
@@ -1423,6 +1431,9 @@ User Request:
 Days of the trip. These are the only places it visits, so name no other city
 or region:
 {day_headings(itinerary)}
+
+The first day is {first:%d %B %Y}. The last day, when the traveller leaves, is
+{last:%d %B %Y}. Give no other date.
 
 Weather (for context only — do NOT repeat it):
 {weather_results}
@@ -1470,6 +1481,7 @@ def assemble_plan(
     node_input = check_summary(drop_pass_advice(node_input, bool(road and road["own"])), itinerary, kinds,
                                hot_all_day(weather_results, ctx.state.get("cities") or [], ctx.state.get("candidates") or []),
                                cool_season(ctx.state.get("start_date"), ctx.state.get("candidates") or []))
+    node_input = fix_dates(node_input, *trip_span(ctx.state.get("start_date"), itinerary))
     # The rewritten request can drop the budget, so look at the message too.
     stated = user_message if read_budget(user_message) else trip_request
     budget, fits = check_budget(stated, itinerary)

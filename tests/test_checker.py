@@ -1,8 +1,10 @@
 """The checker must pass a sound plan and catch each kind of mistake in a broken one."""
 
+from datetime import date
+
 import pytest
 
-from musafir.checker import Day, Row, airport_time, check, check_summary, mark, money
+from musafir.checker import Day, Row, airport_time, check, check_summary, mark, money, fix_dates
 
 HOTEL = {"name": "Creek Inn", "city": "Dubai", "rate": 5000, "at": [25.262, 55.300]}
 STATE = {
@@ -253,3 +255,21 @@ def test_tea_bought_twice_is_not_a_sight_paid_twice():
         "| 13:45 | Afternoon tea – Café Coffee Day, Panaji | 150 |\n\n" for n in (1, 2)
     )
     assert not [p for p in check({"cities": ["Goa,IN"]}, text) if p.rule == "R11"]
+
+
+@pytest.mark.parametrize("said, shown", [
+    ("concludes with departure on 5 Feb 2027.", "concludes with departure on 4 Feb 2027."),
+    ("from 31 Jan 2027 to February 5, 2027.", "from 31 Jan 2027 to February 4, 2027."),
+    ("You fly out on 4 Feb and land back home on 5 Feb.", "You fly out on 4 Feb and land back home on 5 Feb."),
+    ("You arrive on 30th January.", "You arrive on 31 January."),
+    ("Leave on 9 February.", "Leave on 4 February."),
+    ("Marching 5 kilometres is fine, and may 30 minutes do.", "Marching 5 kilometres is fine, and may 30 minutes do."),
+])
+def test_the_summary_gives_no_date_outside_the_trip(said, shown):
+    assert fix_dates(said, date(2027, 1, 31), date(2027, 2, 4)) == shown
+
+
+def test_a_trip_over_new_year_keeps_its_dates():
+    text = "From 29 December 2027 to 3 January 2028, home on 4 Jan."
+    assert fix_dates(text, date(2027, 12, 29), date(2028, 1, 3)) == text
+    assert "3 Jan" in fix_dates("Departure on 5 Jan.", date(2027, 12, 29), date(2028, 1, 3))

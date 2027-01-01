@@ -711,6 +711,35 @@ def check_summary(summary: str, itinerary: str, kinds_seen: str = "", hot: bool 
     return "\n".join(lines)
 
 
+MONTH = (r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?"
+         r"|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\b(?:\.(?= \d))?")
+DATE = re.compile(rf"\b(?:(\d{{1,2}})(?:st|nd|rd|th)? ({MONTH})|({MONTH}) (\d{{1,2}})(?:st|nd|rd|th)?\b)(,? \d{{4}})?")
+HOMEWARD = re.compile(r"(?i)\b(?:arriv\w+|land\w*|back|home)\b[^.]*$")
+
+
+def fix_dates(summary: str, first: date, last: date) -> str:
+    """The summary with no date outside the trip: the model counts one day too
+    many. The day after the last one stands where it speaks of getting home."""
+    def right(found: re.Match) -> str:
+        day, month = (found[1], found[2]) if found[1] else (found[4], found[3])
+        number = "janfebmaraprmayjunjulaugsepoctnovdec".index(month[:3].lower()) // 3 + 1
+        # The year nearest the trip's, so that one over New Year reads right.
+        try:
+            said = min((date(y, number, int(day)) for y in (first.year - 1, first.year, first.year + 1)),
+                       key=lambda d: abs((d - first).days))
+        except ValueError:
+            return found[0]
+        home = said == last + timedelta(days=1) and HOMEWARD.search(found.string[: found.start()])
+        if first <= said <= last or home:
+            return found[0]
+        true = first if said < first else last
+        word = f"{true:%B}" if len(month.rstrip(".")) > 3 else f"{true:%b}"
+        text = f"{true.day} {word}" if found[1] else f"{word} {true.day}"
+        return text + (f"{found[5][:-4]}{true.year}" if found[5] else "")
+
+    return DATE.sub(right, summary)
+
+
 # ---------- What the traveller sees ----------
 
 

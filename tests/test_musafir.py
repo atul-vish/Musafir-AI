@@ -2817,3 +2817,11 @@ def test_without_live_fares_the_flight_text_has_the_plans_figure():
     text = flight_prompt(*args, "2027-03-01", "INR 84,480 for 2 adults, the figure the plan counts")
     assert 'write exactly "INR 84,480' in text and "no flight, train or ferry between them" in text and "2027-03-01" in text
     assert "Estimated airfare range" in flight_prompt(*args)
+
+
+def test_the_summary_is_told_the_days_of_the_trip():
+    from musafir.agent import summary_prompt
+
+    itinerary = "Plan\n\n" + "\n\n".join(f"**Day {n} – Dubai – Sights**\n\n| 09:00 | Walk | Free |" for n in range(1, 6))
+    text = summary_prompt("Dubai", itinerary, "", "2027-01-31")
+    assert "31 January 2027" in text and "04 February 2027" in text
