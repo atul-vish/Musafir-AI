@@ -83,7 +83,7 @@ body {
 .status-dot {
     width: 7px;
     height: 7px;
-    border-radius: 50%;
+    border-radius: 999px;
     background: var(--mint);
     box-shadow: 0 0 10px var(--mint);
 }
@@ -272,7 +272,7 @@ textarea::placeholder {
     height: 18px;
     border: 3px solid rgba(255, 255, 255, 0.4);
     border-top-color: #ffffff;
-    border-radius: 50%;
+    border-radius: 999px;
     animation: spin 0.85s linear infinite;
 }
 
@@ -315,7 +315,7 @@ textarea::placeholder {
 .suggestion-icon {
     width: 38px;
     height: 38px;
-    border-radius: 12px;
+    border-radius: var(--radius-sm);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -353,26 +353,33 @@ textarea::placeholder {
     border: 1px solid var(--line);
     border-radius: var(--radius-xl);
     box-shadow: 0 24px 60px rgba(13, 27, 61, 0.1);
-    padding: 30px;
+    padding: 18px 30px 30px;
+    scroll-margin-top: 84px;
 }
 
 .result-header {
+    position: sticky;
+    top: 68px; /* below the top bar */
+    z-index: 1;
     display: flex;
-    align-items: flex-start;
+    flex-wrap: wrap;
+    align-items: center;
     justify-content: space-between;
-    gap: 18px;
-    margin-bottom: 22px;
+    gap: 10px 18px;
+    padding: 12px 0;
+    background: var(--white);
+    border-bottom: 1px solid var(--line);
 }
 
 .result-header h2 {
     font-family: var(--font-head);
     font-size: 1.35rem;
-    margin-bottom: 6px;
 }
 
-.result-header p {
+#threadInfo {
     color: var(--navy-soft);
     font-size: 0.88rem;
+    margin: 12px 0 22px;
 }
 
 .result-actions {
@@ -382,40 +389,47 @@ textarea::placeholder {
     flex-shrink: 0;
 }
 
+.plan-nav {
+    display: flex;
+    gap: 20px;
+    width: 100%;
+}
+
+.plan-nav.hidden {
+    display: none;
+}
+
+.plan-nav a {
+    padding: 4px 0;
+    color: var(--sky-mid);
+    font-size: 0.92rem;
+    font-weight: 600;
+    text-decoration: none;
+}
+
+.plan-nav a:hover {
+    text-decoration: underline;
+}
+
 #newTripBtn,
 .copy-btn,
 .download-btn {
-    border: none;
+    border: 1.5px solid var(--line);
     border-radius: var(--radius-sm);
     padding: 10px 16px;
+    background: var(--white);
+    color: var(--navy);
     cursor: pointer;
     font-weight: 700;
     font-family: var(--font-body);
     transition: 0.2s ease;
 }
 
-#newTripBtn,
-.copy-btn {
-    border: 1.5px solid var(--line);
-    background: var(--white);
-    color: var(--navy);
-}
-
 #newTripBtn:hover,
-.copy-btn:hover {
+.copy-btn:hover,
+.download-btn:hover {
     background: var(--paper);
     border-color: var(--sky-mid);
-}
-
-.download-btn {
-    background: linear-gradient(135deg, var(--mint), #0e9b83);
-    color: var(--white);
-    box-shadow: 0 12px 26px rgba(23, 195, 162, 0.3);
-}
-
-.download-btn:hover {
-    transform: translateY(-1px);
-    box-shadow: 0 16px 32px rgba(23, 195, 162, 0.38);
 }
 
 .pdf-content {
@@ -460,13 +474,14 @@ textarea::placeholder {
 }
 
 .result-box h2 {
+    scroll-margin-top: 196px; /* clears the top bar and the result header */
     font-size: 1.35rem;
     border-left: 5px solid var(--sky-mid);
     padding-left: 12px;
     background: var(--paper);
     padding-top: 10px;
     padding-bottom: 10px;
-    border-radius: 10px;
+    border-radius: var(--radius-sm);
 }
 
 .result-box h3 {
@@ -487,6 +502,51 @@ textarea::placeholder {
 .result-box li {
     margin-bottom: 8px;
     line-height: 1.65;
+}
+
+.result-box .hotel-list,
+.forecast {
+    display: grid;
+    /* Up to 3 columns by the box's own width, so the PDF gets them from a phone too. */
+    grid-template-columns: repeat(auto-fill, minmax(max(30%, var(--card-min)), 1fr));
+    gap: 10px;
+    margin: 12px 0 18px;
+}
+
+.hotel-list {
+    --card-min: min(200px, 100%);
+}
+
+.forecast {
+    --card-min: 120px;
+}
+
+.hotel-list li,
+.forecast p {
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    padding: 10px 12px;
+    margin: 0;
+    font-size: 0.88rem;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+.hotel-list li {
+    list-style: none;
+}
+
+.hotel-list li > * {
+    display: block;
+}
+
+.hotel-list span::first-letter {
+    text-transform: uppercase;
+}
+
+.hotel-list .hotel-price {
+    color: var(--sky-deep);
+    font-weight: 700;
 }
 
 .result-box strong {
@@ -549,12 +609,15 @@ footer {
     .hero,
     footer,
     .result-actions,
+    .plan-nav,
     #threadInfo,
     .search-card {
         display: none;
     }
 
     .app-container { margin-top: 0; }
+
+    .result-header { position: static; }
 
     .result-section {
         box-shadow: none;
@@ -590,17 +653,38 @@ footer {
         grid-template-columns: repeat(2, 1fr);
     }
 
-    .result-header {
-        flex-direction: column;
+    /* Only the result header stays on screen, to leave room for the plan. */
+    .topbar {
+        position: static;
     }
+
+    .result-header {
+        top: 0;
+    }
+
+    .result-section {
+        scroll-margin-top: 0;
+    }
+
+    .result-box h2 {
+        scroll-margin-top: 150px;
+    }
+
 
     .result-actions {
         width: 100%;
     }
 
-    .copy-btn,
-    .download-btn {
-        flex: 1;
+    .result-actions {
+        flex-wrap: wrap;
+        gap: 6px;
+    }
+
+    .result-actions button {
+        flex: auto;
+        padding: 10px 6px;
+        font-size: 0.75rem;
+        white-space: nowrap;
     }
 }
 
@@ -615,13 +699,20 @@ footer {
     cursor: default;
 }
 
+/* A phone on its side is too short for a fixed header. */
+@media (max-height: 480px) {
+    .result-header {
+        position: static;
+    }
+}
+
 .report-box {
     display: flex;
     flex-direction: column;
     gap: 8px;
     align-items: flex-start;
-    margin-bottom: 16px;
-    padding: 16px;
+    width: 100%;
+    padding: 8px 0;
     background: var(--white);
     color: var(--navy);
     border-radius: var(--radius-md);

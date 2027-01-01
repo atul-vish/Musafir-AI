@@ -10,7 +10,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 
-    <link rel="stylesheet" href="/static/style.css?v=3">
+    <link rel="stylesheet" href="/static/style.css?v=4">
 </head>
 
 <body>
@@ -116,10 +116,7 @@
         <section id="resultSection" class="result-section hidden">
 
             <div class="result-header">
-                <div>
-                    <h2>Your AI travel plan</h2>
-                    <p id="threadInfo">Thread ID: -</p>
-                </div>
+                <h2>Your AI travel plan</h2>
 
                 <div class="result-actions">
                     <button class="copy-btn report-btn" aria-expanded="false" aria-controls="reportBox" onclick="toggleReport()">
@@ -134,14 +131,23 @@
                         Download PDF
                     </button>
                 </div>
+
+                <nav id="planNav" class="plan-nav" aria-label="Plan sections">
+                    <a href="#itinerary">Itinerary</a>
+                    <a href="#flight_results">Travel</a>
+                    <a href="#hotel_results">Hotels</a>
+                    <a href="#weather_results">Weather</a>
+                </nav>
+
+                <div id="reportBox" class="report-box hidden">
+                    <label for="reportInput">What is wrong in this plan? Name the place.</label>
+                    <textarea id="reportInput" maxlength="500" placeholder="Example: The city museum is closed on Mondays."></textarea>
+                    <button class="copy-btn" id="reportSend" onclick="sendReport()">Send report</button>
+                    <span id="reportStatus" role="status"></span>
+                </div>
             </div>
 
-            <div id="reportBox" class="report-box hidden">
-                <label for="reportInput">What is wrong in this plan? Name the place.</label>
-                <textarea id="reportInput" maxlength="500" placeholder="Example: The city museum is closed on Mondays."></textarea>
-                <button class="copy-btn" id="reportSend" onclick="sendReport()">Send report</button>
-                <span id="reportStatus" role="status"></span>
-            </div>
+            <p id="threadInfo">Thread ID: -</p>
 
             <div id="pdfContent" class="pdf-content">
                 <h1 class="pdf-title">AI Travel Plan</h1>
@@ -166,7 +172,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
 
     <!-- Your Custom JS -->
-    <script src="/static/script.js?v=4"></script>
+    <script src="/static/script.js?v=5"></script>
 
 </body>
 </html>

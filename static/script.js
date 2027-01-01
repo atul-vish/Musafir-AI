@@ -99,14 +99,23 @@ function renderPlan(markdown, info) {
     const resultSection = document.getElementById("resultSection");
     const resultBox = document.getElementById("resultBox");
     const firstLook = resultSection.classList.contains("hidden");
+    const canFormat = typeof marked !== "undefined" && typeof DOMPurify !== "undefined";
+
+    // The section being read, so that text arriving above it does not move it.
+    const reading = [...resultBox.querySelectorAll("h2[id]")]
+        .filter(heading => !firstLook && heading.getBoundingClientRect().top < 200)
+        .pop();
+    const readingTop = reading && reading.getBoundingClientRect().top;
 
     // The answer includes text from web searches, so clean it before showing it.
-    if (typeof marked !== "undefined" && typeof DOMPurify !== "undefined") {
+    if (canFormat) {
         resultBox.innerHTML = DOMPurify.sanitize(marked.parse(markdown));
+        layoutPlan(resultBox);
     } else {
         resultBox.innerText = markdown;
     }
 
+    document.getElementById("planNav").classList.toggle("hidden", !canFormat);
     document.getElementById("threadInfo").textContent = info;
     resultSection.classList.remove("hidden");
 
@@ -116,6 +125,8 @@ function renderPlan(markdown, info) {
             behavior: "smooth",
             block: "start"
         });
+    } else if (reading && document.getElementById(reading.id)) {
+        window.scrollBy(0, document.getElementById(reading.id).getBoundingClientRect().top - readingTop);
     }
 }
 
@@ -125,6 +136,95 @@ const SECTIONS = [
     ["weather_results", "Weather Information"],
     ["itinerary", "Day-by-Day Itinerary"]
 ];
+
+// A live hotel line after its name: ", Tokyo: INR 1,896 per night, rated 4.3"
+const LIVE_HOTEL = /^(?:, (.+?))?: (.+? per night)(?:, (rated [\d.]+))?$/;
+
+// Put the itinerary first, hotels in cards and the forecast in a grid.
+// Anything in an unexpected format stays as it was written.
+function layoutPlan(box) {
+    const headings = {};
+
+    for (const [key, title] of SECTIONS) {
+        const heading = [...box.querySelectorAll("h2")].find(h2 => h2.textContent.trim() === title);
+
+        if (heading) {
+            heading.id = key;
+            headings[key] = heading;
+        }
+    }
+
+    const nodes = [...box.children];
+    const from = key => headings[key] ? nodes.indexOf(headings[key]) : nodes.length;
+
+    nodes.slice(from("hotel_results"), from("weather_results"))
+        .filter(node => node.tagName === "UL")
+        .forEach(hotelCards);
+
+    nodes.filter(node => node.tagName === "H3" && node.textContent.includes("Upcoming Forecast"))
+        .forEach(forecastGrid);
+
+    // The itinerary is the last section; the closing note stays at the end.
+    if (headings.itinerary && headings.flight_results) {
+        const itinerary = nodes.slice(from("itinerary"));
+
+        if (itinerary.at(-1).textContent.startsWith("Note:")) {
+            itinerary.pop();
+        }
+
+        headings.flight_results.before(...itinerary);
+    }
+}
+
+function hotelCards(list) {
+    list.className = "hotel-list";
+    list.setAttribute("role", "list"); // Safari drops it when bullets are hidden
+
+    for (const item of list.children) {
+        const line = item.querySelector(":scope > p:only-child") || item;
+        const name = line.firstElementChild;
+
+        if (line.children.length !== 1 || name.tagName !== "STRONG" || line.firstChild !== name) {
+            continue;
+        }
+
+        const rest = line.textContent.slice(name.textContent.length).trim();
+        const live = rest.match(LIVE_HOTEL);
+        const fields = live ? live.slice(1) : rest.split(/(?:^|\s)[\u2013\u2014-]\s|;\s/);
+
+        item.replaceChildren(name, ...fields.filter(Boolean).map(text => {
+            const field = document.createElement("span");
+            field.textContent = text.trim();
+            field.className = /(?:\/|per)\s*night/i.test(text) ? "hotel-price" : "";
+            return field;
+        }));
+    }
+}
+
+function forecastGrid(heading) {
+    const grid = document.createElement("div");
+    grid.className = "forecast";
+
+    while (/^Day \d/.test(heading.nextElementSibling?.firstElementChild?.textContent)) {
+        const day = heading.nextElementSibling;
+
+        const label = day.firstElementChild;
+        label.textContent = label.textContent.replace(/ \u2014 (\d{4}-\d\d-\d\d) at /, (_, date) =>
+            `: ${new Date(`${date}T00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}, `);
+
+        // The same icons on every day only add clutter.
+        day.childNodes.forEach(node => {
+            if (node.nodeType === Node.TEXT_NODE) {
+                node.data = node.data.replace(/\u{1F321}\uFE0F? *|\u{1F4A1} */gu, "").replace(/\| *\u2601\uFE0F?/u, "|");
+            }
+        });
+        grid.append(day);
+    }
+
+    if (grid.children.length) {
+        heading.after(grid);
+    }
+}
 
 // The plan so far, shown while the rest is still being written.
 function draftPlan(parts) {
@@ -263,7 +363,7 @@ function downloadPDF() {
     // Capturing the live element makes html2canvas include the page's scroll
     // offset and the hero/card layout above it, which shows up as a large
     // blank band at the top of the PDF.
-    const PDF_WIDTH_PX = 794; // A4 width at 96 dpi
+    const PDF_WIDTH_PX = 697; // A4 width at 96 dpi, less the side margins: wider is cut off
 
     const sandbox = document.createElement("div");
     sandbox.style.cssText = [
@@ -331,7 +431,7 @@ function downloadPDF() {
         // empty gaps. Only keep rows and headings from splitting instead.
         pagebreak: {
             mode: ["css", "legacy"],
-            avoid: ["tr", "h1", "h2", "h3", "li"]
+            avoid: ["tr", "h1", "h2", "h3", ".hotel-list", ".forecast", "li"]
         }
     };
 
@@ -356,4 +456,4 @@ document.addEventListener("keydown", function(event) {
     if (event.ctrlKey && event.key === "Enter") {
         sendMessage();
     }
-});
+});
