@@ -16,7 +16,7 @@ from .schedule import road_km
 logger = logging.getLogger(__name__)
 
 KEPT = timedelta(days=30)  # places and hours change rarely
-NEAR = 80  # km from where the AI put it. Farther is another place of that name.
+NEAR = 15  # km from where the AI put it. Farther is another place of that name.
 memory = {}  # key: (value, checked_at)
 DAYS = ["mo", "tu", "we", "th", "fr", "sa", "su"]
 HOURS = re.compile(r"(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})")
@@ -153,7 +153,7 @@ async def confirm(places: list) -> list:
 
     def confirmed(place: dict) -> dict:
         fact = known(key_of(place))
-        if not fact:
+        if not fact or road_km(fact["at"], place["at"]) > NEAR:  # a namesake, also one kept from before
             return place
         hours = dict(fact["hours"] or {})
         if hours:  # often without the closing days, so nobody is sent to a door that one of the two calls shut

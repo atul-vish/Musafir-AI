@@ -14,7 +14,7 @@ from .checks import label_free
 from .costs import with_totals
 from .flights import clock, find_zone, read_time
 from .land import MODES, leaves
-from .rides import AIRPORTS, OTHER, PER_USD, level
+from .rides import AIRPORTS, FIRST_TRAIN, LAST_TRAIN, OTHER, PER_USD, level
 from .road import leave
 from .schedule import USUAL, road_km, travel
 
@@ -549,13 +549,14 @@ def centre(trip: Trip, city: str, places: list) -> list:
     return [median(s[0] for s in spots), median(s[1] for s in spots)]
 
 
-def airport(trip: Trip, city: str, code: str, full: str = "") -> tuple[str, int, str]:
-    """How the airport is reached: the mode, minutes and cost. full: its name."""
+def airport(trip: Trip, city: str, code: str, full: str = "", at: int | None = None) -> tuple[str, int, str]:
+    """How the airport is reached: the mode, minutes and cost. full: its name.
+    at: the time of the ride, where known. No trains run in the small hours."""
     code = code or trip.airports.get(name(city).lower(), "").split(",")[0]
     _, public, taxi, minutes = AIRPORTS.get(code, OTHER)
     listed = trip.hotel(city).get("airports") or {}
     ways = listed.get(full) or ({} if full else next(iter(listed.values()), {}))  # not another airport's
-    cab = trip.cab or trip.level < 1
+    cab = trip.cab or trip.level < 1 or at is not None and not FIRST_TRAIN <= at % (24 * 60) <= LAST_TRAIN
     usual = trip.airport_ride if code and trip.cities and city == trip.cities[-1] else 0
     # The known times are those of the airport's own city, not of a town two hours away.
     shared = any(code in trip.airports.get(name(c).lower(), "").split(",") for c in trip.cities if c != city)
@@ -631,10 +632,15 @@ def sunset(latitude: float, day: date, noon: int = 12 * 60) -> int:
     return int(noon + half) // 15 * 15
 
 
-def settle(day: Day, arrive: int) -> int:
+def settle(trip: Trip, day: Day, arrive: int) -> int:
     """At the hotel. Returns when the traveller is free to go out."""
     early = arrive < 13 * 60
-    return day.add(arrive, "Leave your bags at the hotel (check-in is usually from 15:00)" if early else "Check-in at hotel") + 45
+    free = day.add(arrive, "Leave your bags at the hotel (check-in is usually from 15:00)" if early else "Check-in at hotel") + 45
+    if free < 8 * 60:  # in the small hours: nothing to see yet, and no breakfast had
+        if free <= 7 * 60:
+            day.add(free, "Free time near the hotel")
+        free = day.add(8 * 60, "Breakfast near the hotel", trip.meal("breakfast")) + 60
+    return free
 
 
 def schedule(state: dict, places: list, start: date | None) -> tuple[str, dict]:
@@ -682,7 +688,8 @@ def schedule(state: dict, places: list, start: date | None) -> tuple[str, dict]:
             elif trip.home:
                 way = (trip.flight or {}).get("back") or {}
                 departs = read_time(way.get("time", "")) or 18 * 60
-                mode, minutes, cost = airport(trip, city, way.get("from", ""), way.get("from_name", ""))
+                mode, minutes, cost = airport(trip, city, way.get("from", ""), way.get("from_name", ""),
+                                             departs - (120 if trip.domestic else 180) - 60)
                 out = max(0, departs - (120 if trip.domestic else 180) - minutes)
                 leaving = [
                     (out, f"{mode} to the airport", cost),
@@ -705,7 +712,7 @@ def schedule(state: dict, places: list, start: date | None) -> tuple[str, dict]:
                 day.lunch = True
                 arrive += 30
             if not last:
-                free = settle(day, arrive)
+                free = settle(trip, day, arrive)
             else:
                 free = arrive
             sights = leg["minutes"] <= 5 * 60 and not last
@@ -719,7 +726,7 @@ def schedule(state: dict, places: list, start: date | None) -> tuple[str, dict]:
             if way["mode"] != "car":
                 row, minutes, cost = ride(trip, base, [base[0] + 0.03, base[1]], "from the station to the hotel")
                 arrive = day.add(arrive + 15, row, cost) + minutes
-            free = settle(day, arrive)
+            free = settle(trip, day, arrive)
         elif first and trip.home:
             out = (trip.flight or {}).get("out") or {}
             departs = read_time(out.get("time", "")) or 9 * 60
@@ -730,15 +737,15 @@ def schedule(state: dict, places: list, start: date | None) -> tuple[str, dict]:
             if over:
                 late, sights, night = lands - 24 * 60, False, None
             else:
-                mode, minutes, cost = airport(trip, city, out.get("to", ""), out.get("to_name", ""))
+                mode, minutes, cost = airport(trip, city, out.get("to", ""), out.get("to_name", ""), lands + 45)
                 arrive = day.add(lands + 45, f"{mode} from the airport to the city", cost) + minutes
-                free = settle(day, arrive)
+                free = settle(trip, day, arrive)
                 day.lunch = arrive > 14 * 60
         elif late is not None:
             out = (trip.flight or {}).get("out") or {} if number_ == 2 else {}  # else a flight between two stops
-            mode, minutes, cost = airport(trip, city, out.get("to", ""), out.get("to_name", ""))
+            mode, minutes, cost = airport(trip, city, out.get("to", ""), out.get("to_name", ""), late + 45)
             arrive = day.add(late + 45, f"{mode} from the airport to the city", cost) + minutes
-            free = settle(day, arrive)
+            free = settle(trip, day, arrive)
             day.lunch = arrive > 14 * 60  # eaten on the way
             late = None
         else:
@@ -758,7 +765,7 @@ def schedule(state: dict, places: list, start: date | None) -> tuple[str, dict]:
                     if free + minutes > 20 * 60 + 30:
                         day.add(19 * 60 + 30, "Dinner on the way", trip.meal("dinner"))
                         day.dinner = True
-                    free = settle(day, free + minutes)
+                    free = settle(trip, day, free + minutes)
                 else:
                     mode, minutes, cost = airport(trip, before, "")
                     early = 120 if before.rpartition(",")[2] == city.rpartition(",")[2] else 180
@@ -775,9 +782,9 @@ def schedule(state: dict, places: list, start: date | None) -> tuple[str, dict]:
                     if over:
                         late, sights, night = lands - 24 * 60, False, None
                     else:
-                        mode, minutes, cost = airport(trip, city, "")
+                        mode, minutes, cost = airport(trip, city, "", at=lands + 45)
                         arrive = day.add(lands + 45, f"{mode} from the airport to the city", cost) + minutes
-                        free = settle(day, arrive)
+                        free = settle(trip, day, arrive)
 
         tour = next((p for p in left if p["kind"] == "safari" and p["city"] == city), None)
         here = [p for p in here if p["kind"] != "safari"]

@@ -116,7 +116,7 @@ def test_a_confirmed_place_takes_the_maps_position_and_hours(monkeypatch):
     monkeypatch.delenv("DATABASE_URL", raising=False)
     monkeypatch.setattr(facts, "look_up", look_up)
     facts.memory.clear()
-    place = {"name": "Fort", "city": "Goa,IN", "at": [1, 1], "source": "estimate"}
+    place = {"name": "Fort", "city": "Goa,IN", "at": [15.49, 73.77], "source": "estimate"}
     for _ in range(2):  # the second time from the store
         found = asyncio.run(facts.confirm([place]))[0]
     assert found["at"] == [15.5, 73.8] and found["closes"] == 900 and found["source"] == "map" and asked == ["Fort"]
@@ -752,3 +752,28 @@ def test_a_tip_does_not_say_when_to_arrive_and_the_summary_keeps_its_opening():
     assert check_summary(text, plan_) == (
         "**Trip Summary**\nA trip to Rome. Rome is a joy.\n\n**Final Recommendations**\n- Arrive early at the ruins."
     )
+
+
+def test_a_red_eye_takes_a_taxi_and_waits_for_the_morning():
+    for city, code, lat, lon in (("Singapore,SG", "SIN", 1.29, 103.85), ("London,GB", "LHR", 51.5, -0.12)):
+        places = planner.read(json.dumps({"places": [{"name": "Old Hall", "city": city.split(",")[0], "lat": lat, "lon": lon}]}), [city])
+        state = trip(0)[1] | {"cities": [city], "days": 4, "live_hotels": [], "land": None, "live_flight": {
+            "price": 100, "currency": "INR", "adults": 1,
+            "out": {"time": "19:15", "shift": 490, "to": code, "date": "31 Jan 2027"},
+            "back": {"time": "06:00", "from": code, "date": "03 Feb 2027"}}}
+        plan_ = planner.build(state, places)[0]
+        assert "04:10 | Taxi from the airport" in plan_ and "08:00 | Breakfast near the hotel" in plan_
+        assert "Taxi to the airport" in plan_
+
+
+def test_a_map_hit_far_from_where_the_place_is_said_to_be_is_not_used(monkeypatch):
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("GEOAPIFY_API_KEY", raising=False)
+    place = lambda name: {"name": name, "city": "Singapore,SG", "at": [1.2834, 103.8607], "source": "estimate", "closed": [], "minutes": 60}
+    now = datetime.now(timezone.utc)
+    facts.memory.update({
+        "place:sky deck|singapore,sg": ({"at": [1.4438, 103.8199], "hours": None}, now),
+        "place:near deck|singapore,sg": ({"at": [1.2840, 103.8600], "hours": None}, now),
+    })
+    far, near = asyncio.run(facts.confirm([place("Sky Deck"), place("Near Deck")]))
+    assert far["at"] == [1.2834, 103.8607] and far["source"] == "estimate" and near["source"] == "map"
