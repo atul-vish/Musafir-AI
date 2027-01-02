@@ -236,7 +236,11 @@ function draftPlan(parts) {
 // The server sends one JSON object per line: each section, then the whole plan.
 async function readPlan(response, onSection) {
     if (!response.ok) {
-        return response.json();
+        if (response.status === 403) { // not this browser's trip, so start a new one
+            currentThreadId = null;
+            localStorage.removeItem("travel_thread_id");
+        }
+        return response.json().catch(() => ({})); // the host's own error pages are not JSON
     }
 
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -307,7 +311,8 @@ async function sendMessage() {
         renderPlan(data.answer, `Thread ID: ${data.thread_id}`);
 
     } catch (error) {
-        showError(error.message);
+        // The browser's own errors, such as "Failed to fetch", mean little to a visitor.
+        showError(error.name === "Error" ? error.message : "The connection was lost. Please try again.");
         // Put the previous plan back in place of a half-written one.
         if (latestAnswerMarkdown) {
             renderPlan(latestAnswerMarkdown, `Thread ID: ${currentThreadId}`);

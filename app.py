@@ -37,7 +37,8 @@ logger = logging.getLogger("musafir")
 
 BASE_DIR = Path(__file__).resolve().parent
 APP_NAME = "musafir"
-USER_ID = "web"  # the app has no logins
+# The app has no logins. This cookie says which browser a trip belongs to.
+COOKIE = "musafir_visitor"
 
 # ADK rejects two runs at once in one conversation, e.g. from two browser tabs.
 # shortcut: only covers one server process, use a database lock for more.
@@ -50,6 +51,7 @@ ON_VERCEL = bool(os.getenv("VERCEL"))
 recent = {}
 RECENT = 0 if ON_VERCEL else 100
 DAILY_PLANS = 5  # per visitor on the public site, to protect the free API quotas
+WRONG_PASSWORDS = 10  # per visitor and day, on the review page
 MAX_MESSAGE = 2000  # characters
 SECTIONS = ("flight_results", "hotel_results", "weather_results")
 
@@ -65,7 +67,10 @@ def session_service() -> DatabaseSessionService:
     url = make_url(database_url)
     ssl = url.query.get("sslmode", "require")
     url = url.set(drivername="postgresql+asyncpg", query={"ssl": ssl})
-    return DatabaseSessionService(url.render_as_string(hide_password=False))
+    # Database errors are logged, and would list the visitor's whole trip.
+    return DatabaseSessionService(
+        url.render_as_string(hide_password=False), hide_parameters=True
+    )
 
 
 async def warm_up(sessions: DatabaseSessionService) -> None:
@@ -99,17 +104,69 @@ app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 templates = Jinja2Templates(directory=BASE_DIR / "templates")
 
 
+@app.exception_handler(Exception)
+async def crashed(request: Request, error: Exception):
+    """The details go to the server's log, never to the visitor."""
+    return JSONResponse(
+        status_code=500,
+        content={"success": False, "error": "Something went wrong. Please try again."},
+    )
+
+
+def visitor_id(cookie: str) -> str:
+    """Whose trips these are. Hashed, so the database does not hold working cookies."""
+    return hashlib.sha256(cookie.encode()).hexdigest()
+
+
+def set_visitor(response, cookie: str) -> None:
+    response.set_cookie(
+        COOKIE, cookie, max_age=365 * 86400, httponly=True, secure=ON_VERCEL, samesite="lax"
+    )
+
+
+async def owns(sessions, visitor: str, thread_id: str) -> bool:
+    """Whether this trip was saved for this visitor."""
+    async with conversation_locks.setdefault(thread_id, asyncio.Lock()):  # it may still be saving
+        return (sessions, visitor, thread_id) in recent or bool(
+            await sessions.get_session(
+                app_name=APP_NAME, user_id=visitor, session_id=thread_id,
+                config=GetSessionConfig(num_recent_events=0),
+            )
+        )
+
+
+def not_yours() -> JSONResponse:
+    # Also for a trip that does not exist, so that nobody can find out which do.
+    return JSONResponse(
+        status_code=403,
+        content={
+            "success": False,
+            "error": "That trip can't be continued from this browser. "
+            "Press Generate plan again to start a new one.",
+        },
+    )
+
+
 class TravelRequest(BaseModel):
     message: str
     thread_id: str | None = None
 
 
-async def over_daily_limit(engine, address: str) -> bool:
-    """Count one more plan for this visitor today. Kept in the database, because
-    each server process on Vercel has its own memory."""
+def address(request: Request) -> str:
+    # Vercel overwrites this header, so a visitor cannot fake it. Elsewhere they could.
+    if ON_VERCEL:
+        return request.headers.get("x-forwarded-for", "")
+    return request.client.host if request.client else ""
+
+
+def hashed(address: str) -> str:
     # Salted, so that the table does not hold readable IP addresses.
-    salted = f"{os.getenv('DATABASE_URL')} {address}"
-    visitor = hashlib.sha256(salted.encode()).hexdigest()
+    return hashlib.sha256(f"{os.getenv('DATABASE_URL')} {address}".encode()).hexdigest()
+
+
+async def over_daily_limit(engine, address: str, most: int) -> bool:
+    """Count one more try for this visitor today. Kept in the database, because
+    each server process on Vercel has its own memory."""
     async with engine.begin() as db:
         await db.execute(
             sql(
@@ -124,13 +181,14 @@ async def over_daily_limit(engine, address: str) -> bool:
                 "ON CONFLICT (visitor, day) DO UPDATE "
                 "SET plans = daily_plans.plans + 1 RETURNING plans"
             ),
-            {"visitor": visitor},
+            {"visitor": hashed(address)},
         )
-    return plans > DAILY_PLANS
+    return plans > most
 
 
 async def run_travel_agent(
     sessions: DatabaseSessionService,
+    visitor: str,
     message: str,
     thread_id: str | None,
     on_section: Callable[[str, str], None] = lambda name, text: None,
@@ -143,7 +201,7 @@ async def run_travel_agent(
     await lock.acquire()
     try:
         result, save = await build_plan(
-            sessions, message, thread_id, new, on_section
+            sessions, visitor, message, thread_id, new, on_section
         )
     except BaseException:
         lock.release()
@@ -154,13 +212,15 @@ async def run_travel_agent(
     return result
 
 
-async def build_plan(sessions, message: str, thread_id: str, new: bool, on_section):
+async def build_plan(
+    sessions, visitor: str, message: str, thread_id: str, new: bool, on_section
+):
     """The plan, and a coroutine that saves it."""
     start = time.perf_counter()
     timings = []
-    key = {"app_name": APP_NAME, "user_id": USER_ID, "session_id": thread_id}
+    key = {"app_name": APP_NAME, "user_id": visitor, "session_id": thread_id}
     # Taken out until this plan is saved, so a failed save is read again.
-    saved = recent.pop((sessions, thread_id), None)
+    saved = recent.pop((sessions, visitor, thread_id), None)
     if saved is None and not new:  # a new conversation has no history to read
         saved = await sessions.get_session(
             **key, config=GetSessionConfig(num_recent_events=0)
@@ -173,7 +233,7 @@ async def build_plan(sessions, message: str, thread_id: str, new: bool, on_secti
     llm_calls = 0
     state = {}
     async for event in runner.run_async(
-        user_id=USER_ID, session_id=thread_id, new_message=types.UserContent(message)
+        user_id=visitor, session_id=thread_id, new_message=types.UserContent(message)
     ):
         if event.usage_metadata:
             llm_calls += 1
@@ -200,7 +260,7 @@ async def build_plan(sessions, message: str, thread_id: str, new: bool, on_secti
                 Event(author=APP_NAME, actions=EventActions(state_delta=state)),
             )
             session.events.clear()  # only the state is needed again
-            recent[sessions, thread_id] = session
+            recent[sessions, visitor, thread_id] = session
             if len(recent) > RECENT:
                 del recent[next(iter(recent))]
             timings.append(f"saved {time.perf_counter() - start:.1f}s")
@@ -222,7 +282,10 @@ async def build_plan(sessions, message: str, thread_id: str, new: bool, on_secti
 
 @app.get("/", response_class=HTMLResponse)
 async def home(request: Request):
-    return templates.TemplateResponse(request=request, name="index.html")
+    response = templates.TemplateResponse(request=request, name="index.html")
+    # Set again on each visit, so that it does not run out for a regular visitor.
+    set_visitor(response, request.cookies.get(COOKIE) or secrets.token_urlsafe(32))
+    return response
 
 
 @app.post("/api/travel")
@@ -239,13 +302,15 @@ async def travel_planner(request: Request, body: TravelRequest):
             content={"success": False, "error": "Please write a shorter request."},
         )
 
+    sessions = request.app.state.sessions
+    cookie = request.cookies.get(COOKIE) or secrets.token_urlsafe(32)
+    visitor = visitor_id(cookie)
+    if body.thread_id and not await owns(sessions, visitor, body.thread_id):
+        return not_yours()
+
     if ON_VERCEL:
         try:
-            # Vercel overwrites this header, so a visitor cannot fake it.
-            address = request.headers.get("x-forwarded-for", "")
-            limited = await over_daily_limit(
-                request.app.state.sessions.db_engine, address
-            )
+            limited = await over_daily_limit(sessions.db_engine, address(request), DAILY_PLANS)
         except Exception:
             logger.exception("Could not count the plan")  # still plan the trip
             limited = False
@@ -264,7 +329,8 @@ async def travel_planner(request: Request, body: TravelRequest):
     async def plan():
         try:
             result = await run_travel_agent(
-                request.app.state.sessions,
+                sessions,
+                visitor,
                 message,
                 body.thread_id,
                 lambda name, text: lines.put_nowait({"section": name, "text": text}),
@@ -272,10 +338,7 @@ async def travel_planner(request: Request, body: TravelRequest):
             lines.put_nowait({"success": True, **result})
         except Exception as error:
             logger.exception("Could not build the plan")
-            text = (
-                "Sorry, the plan could not be created "
-                f"({type(error).__name__}). The terminal shows the details."
-            )
+            text = "Sorry, the plan could not be created. Please try again."
             while error:  # ADK wraps the errors of nested steps
                 if isinstance(error, OutOfRequests):
                     text = (
@@ -298,7 +361,9 @@ async def travel_planner(request: Request, body: TravelRequest):
         # response ends, so end it after the plan is saved.
         await asyncio.gather(*saving)
 
-    return StreamingResponse(stream(), media_type="application/x-ndjson")
+    response = StreamingResponse(stream(), media_type="application/x-ndjson")
+    set_visitor(response, cookie)
+    return response
 
 
 class Report(BaseModel):
@@ -308,15 +373,13 @@ class Report(BaseModel):
 
 @app.post("/api/report")
 async def report_problem(request: Request, body: Report):
-    try:
-        session = await request.app.state.sessions.get_session(
-            app_name=APP_NAME, user_id=USER_ID, session_id=body.thread_id,
-            config=GetSessionConfig(num_recent_events=0),
-        )
-    except Exception:
-        logger.exception("Could not read the plan being reported")
-        session = None
-    cities = session.state.get("cities") or [] if session else []
+    session = await request.app.state.sessions.get_session(
+        app_name=APP_NAME, user_id=visitor_id(request.cookies.get(COOKIE, "")),
+        session_id=body.thread_id, config=GetSessionConfig(num_recent_events=0),
+    )
+    if not session:
+        return not_yours()
+    cities = session.state.get("cities") or []
     if not await learn.report(body.note, cities, body.thread_id):
         return JSONResponse(
             status_code=503, content={"error": "The report could not be saved. Please try again later."}
@@ -324,14 +387,20 @@ async def report_problem(request: Request, body: Report):
     return {"success": True}
 
 
-async def owner(x_review_password: str = Header("")):
+async def owner(request: Request, x_review_password: str = Header("")):
     """Only the owner may read or change what the app has learned."""
     password = os.getenv("MUSAFIR_ADMIN_PASSWORD")
     if not password:
-        raise HTTPException(404, "The review page is off. Set MUSAFIR_ADMIN_PASSWORD to turn it on.")
+        raise HTTPException(404, "The review page is off.")
+    # Counted before the check, so that guesses sent at the same moment all count.
+    engine, tries = request.app.state.sessions.db_engine, f"review {address(request)}"
+    if await over_daily_limit(engine, tries, WRONG_PASSWORDS):
+        raise HTTPException(429, "Too many wrong passwords. Please try again tomorrow.")
     if not secrets.compare_digest(unquote(x_review_password).encode(), password.encode()):
         await asyncio.sleep(1)  # slows down guessing
         raise HTTPException(401, "Wrong password.")
+    async with engine.begin() as db:  # the right password clears the count
+        await db.execute(sql("DELETE FROM daily_plans WHERE visitor = :visitor"), {"visitor": hashed(tries)})
 
 
 class Fact(BaseModel):

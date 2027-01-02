@@ -221,8 +221,8 @@ def test_app_saves_only_the_finished_plan(replies):
     saved = InMemorySessionService()
 
     async def run():
-        first = await run_travel_agent(saved, "3 days in Dubai", "t")
-        await run_travel_agent(saved, "make it cheaper", "t")
+        first = await run_travel_agent(saved, "web", "3 days in Dubai", "t")
+        await run_travel_agent(saved, "web", "make it cheaper", "t")
         await asyncio.gather(*saving)
         session = await saved.get_session(
             app_name="musafir", user_id="web", session_id="t"
@@ -242,7 +242,7 @@ def test_plan_is_returned_when_saving_fails(replies, monkeypatch):
     monkeypatch.setattr(saved, "append_event", None)
 
     async def run():
-        result = await run_travel_agent(saved, "3 days in Dubai", "t")
+        result = await run_travel_agent(saved, "web", "3 days in Dubai", "t")
         await asyncio.gather(*saving)
         return result
 
@@ -266,11 +266,11 @@ def test_plan_is_shown_before_it_is_saved(replies, monkeypatch):
         monkeypatch.setattr(saved, "append_event", slow_append)
         with monkeypatch.context() as patch:
             patch.setattr(saved, "get_session", no_history)
-            first = await run_travel_agent(saved, "3 days in Dubai", None)
+            first = await run_travel_agent(saved, "web", "3 days in Dubai", None)
         assert saving  # shown, not saved yet
 
         follow_up = asyncio.create_task(
-            run_travel_agent(saved, "make it cheaper", first["thread_id"])
+            run_travel_agent(saved, "web", "make it cheaper", first["thread_id"])
         )
         await asyncio.sleep(0.05)
         assert not follow_up.done()  # waits for the save
@@ -867,7 +867,7 @@ def test_sections_are_shown_as_they_are_ready(replies):
 
     async def run():
         result = await run_travel_agent(
-            InMemorySessionService(), "3 days in Dubai", None,
+            InMemorySessionService(), "web", "3 days in Dubai", None,
             lambda name, text: shown.append((name, text)),
         )
         await asyncio.gather(*saving)
@@ -888,12 +888,12 @@ def test_follow_up_does_not_read_the_history_again(replies, monkeypatch):
         raise AssertionError("read the history again")
 
     async def run():
-        await run_travel_agent(saved, "3 days in Dubai", "t")
+        await run_travel_agent(saved, "web", "3 days in Dubai", "t")
         await asyncio.gather(*saving)
         with monkeypatch.context() as patch:
             patch.setattr(saved, "get_session", no_read)
-            await run_travel_agent(saved, "make it cheaper", "t")
-            await run_travel_agent(saved, "add a day", "t")
+            await run_travel_agent(saved, "web", "make it cheaper", "t")
+            await run_travel_agent(saved, "web", "add a day", "t")
             await asyncio.gather(*saving)
         return await saved.get_session(app_name="musafir", user_id="web", session_id="t")
 
@@ -1427,7 +1427,7 @@ def shown(message, sessions=None):
 
     async def run():
         service = sessions or InMemorySessionService()
-        result = await run_travel_agent(service, message, None, lambda *s: sections.append(s))
+        result = await run_travel_agent(service, "web", message, None, lambda *s: sections.append(s))
         await asyncio.gather(*saving)
         saved = await service.get_session(app_name="musafir", user_id="web", session_id=result["thread_id"])
         return result, saved.state

@@ -374,7 +374,7 @@ async def read_trip(ctx: Context, node_input: str, user_message: str) -> str:
     after that, plan from the raw message and say so."""
     found = parse_trip(node_input)
     if not found:
-        print(f"The request could not be read, so {MAIN_MODEL} reads it again. The reply began: {node_input[:200]!r}")
+        print(f"The request could not be read, so {MAIN_MODEL} reads it again ({len(node_input)} characters)")
         try:
             found = parse_trip(await ctx.run_node(trip_retry, node_input=trip_prompt(ctx, user_message)))
         except Exception as error:
@@ -524,7 +524,7 @@ async def read_trip(ctx: Context, node_input: str, user_message: str) -> str:
     ctx.state["clock_change"] = change(city) if city else None
     ctx.state["last_change"] = change(cities[-1]) if cities else None
     if trip.get("from_city") and ctx.state["clock_change"] is None:
-        logger.warning("No landing times, because a time zone is unknown: %s", trip)
+        logger.warning("No landing times, because a time zone is unknown")
     return ctx.state["trip_request"]
 
 

@@ -7,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from test_planner import trip  # noqa: F401 - also sets up the path
+import app
 from musafir import learn, planner
 
 TRIPS = [  # country and season differ
@@ -84,15 +85,18 @@ def test_facts_are_read():
 
 @pytest.fixture
 def client(monkeypatch):
-    import app
     from google.adk.sessions import InMemorySessionService
+    from sqlalchemy.ext.asyncio import create_async_engine
+    from sqlalchemy.pool import StaticPool
 
     monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@localhost/x")
     monkeypatch.setattr(app, "warm_up", lambda sessions: __import__("asyncio").sleep(0))
     monkeypatch.setattr(app.asyncio, "sleep", lambda seconds, real=app.asyncio.sleep: real(0))
     with TestClient(app.app) as client:
         real, app.app.state.sessions = app.app.state.sessions, InMemorySessionService()
+        engine = app.app.state.sessions.db_engine = create_async_engine("sqlite+aiosqlite://", poolclass=StaticPool)
         yield client
+        client.portal.call(engine.dispose)
         app.app.state.sessions = real
 
 
@@ -124,6 +128,9 @@ def test_a_report_is_checked_before_it_is_kept(client, monkeypatch):
 
     monkeypatch.setattr(learn, "report", report)
     plan_id = "user_" + "a" * 32
+    client.cookies.set(app.COOKIE, "mine")
+    client.portal.call(lambda: app.app.state.sessions.create_session(
+        app_name=app.APP_NAME, user_id=app.visitor_id("mine"), session_id=plan_id))
     for bad in ({"thread_id": "x", "note": "closed"}, {"thread_id": plan_id, "note": "a"},
                 {"thread_id": plan_id, "note": "a" * 501}):
         assert client.post("/api/report", json=bad).status_code == 422

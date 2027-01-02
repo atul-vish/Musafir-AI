@@ -29,8 +29,11 @@ async def call_mcp(toolset, tool_name: str, args: dict, ctx) -> str:
         if result.get("isError") or not text:
             raise RuntimeError(text or str(result))
         return text[:3000]
-    except Exception:
-        logger.exception("%s lookup failed", tool_name)
+    except Exception as error:
+        reason = str(error)
+        for value in args.values():  # the search words are the visitor's request
+            reason = reason.replace(str(value), "***")
+        logger.warning("%s lookup failed: %s %s", tool_name, type(error).__name__, reason[:200])
         return "(Lookup unavailable. Use general knowledge and say prices are estimates.)"
 
 
